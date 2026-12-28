@@ -1,0 +1,449 @@
+package app.riynkk.repostudio.ui.screens
+
+import androidx.compose.foundation.background
+import androidx.compose.foundation.border
+import androidx.compose.foundation.clickable
+import androidx.compose.foundation.horizontalScroll
+import androidx.compose.foundation.layout.Arrangement
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.rememberScrollState
+import androidx.compose.foundation.shape.CircleShape
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.foundation.text.BasicTextField
+import androidx.compose.foundation.verticalScroll
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Check
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Code
+import androidx.compose.material.icons.rounded.Restore
+import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.WrapText
+import androidx.compose.material3.Icon
+import androidx.compose.material3.IconButton
+import androidx.compose.material3.OutlinedTextField
+import androidx.compose.material3.OutlinedTextFieldDefaults
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Color
+import androidx.compose.ui.graphics.SolidColor
+import androidx.compose.ui.text.TextStyle
+import androidx.compose.ui.text.font.FontFamily
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import app.riynkk.repostudio.ui.components.GlassCard
+import app.riynkk.repostudio.ui.components.GradientActionButton
+import app.riynkk.repostudio.ui.theme.StudioColors
+import app.riynkk.repostudio.viewmodel.StudioUiState
+
+@Composable
+fun EditorScreen(
+    state: StudioUiState,
+    onSwitchTab: (String) -> Unit,
+    onCloseTab: (String) -> Unit,
+    onContentChange: (String) -> Unit,
+    onInsertSymbol: (String) -> Unit,
+    onStageFile: () -> Unit,
+    onDiscardFile: () -> Unit,
+    onToggleFind: () -> Unit,
+    onFindQueryChange: (String) -> Unit,
+    onReplaceQueryChange: (String) -> Unit,
+    onToggleRegex: () -> Unit,
+    onApplyReplace: () -> Unit,
+    onToggleWordWrap: () -> Unit,
+    onChangeFontSize: (Int) -> Unit,
+    onGoHome: () -> Unit
+) {
+    val activePath = state.activeFilePath
+    if (activePath == null) {
+        Box(
+            modifier = Modifier
+                .fillMaxSize()
+                .padding(24.dp),
+            contentAlignment = Alignment.Center
+        ) {
+            GlassCard {
+                Column(
+                    modifier = Modifier.fillMaxWidth(),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Icon(Icons.Rounded.Code, null, tint = StudioColors.Cyan, modifier = Modifier.size(40.dp))
+                    Spacer(Modifier.height(10.dp))
+                    Text("Belum ada file terbuka", fontWeight = FontWeight.Bold, fontSize = 16.sp)
+                    Spacer(Modifier.height(4.dp))
+                    Text(
+                        "Pilih file teks dari tab Home untuk mulai mengedit dengan editor lengkap.",
+                        fontSize = 12.sp,
+                        color = StudioColors.TextMuted
+                    )
+                    Spacer(Modifier.height(14.dp))
+                    GradientActionButton(text = "Buka Daftar File", onClick = onGoHome)
+                }
+            }
+        }
+        return
+    }
+
+    val content = state.activeFileContent
+    val lineCount = content.count { it == '\n' } + 1
+    val dirty = state.isActiveFileDirty
+    val activeMeta = state.files.find { it.path == activePath }
+
+    Column(
+        modifier = Modifier
+            .fillMaxSize()
+            .padding(start = 12.dp, end = 12.dp, top = 6.dp, bottom = 94.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        // Open File Tabs
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            state.openTabs.forEach { tabPath ->
+                val active = tabPath == activePath
+                val tabDirty = state.buffers[tabPath] != state.originals[tabPath]
+                Row(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(if (active) Color(0x3338BDF8) else StudioColors.Surface)
+                        .border(
+                            1.dp,
+                            if (active) StudioColors.Cyan else StudioColors.Border,
+                            RoundedCornerShape(12.dp)
+                        )
+                        .clickable { onSwitchTab(tabPath) }
+                        .padding(start = 10.dp, end = 6.dp, top = 6.dp, bottom = 6.dp),
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    if (tabDirty) {
+                        Box(
+                            modifier = Modifier
+                                .size(6.dp)
+                                .clip(CircleShape)
+                                .background(StudioColors.Amber)
+                        )
+                        Spacer(Modifier.width(5.dp))
+                    }
+                    Text(
+                        text = tabPath.substringAfterLast('/'),
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = if (active) StudioColors.TextPrimary else StudioColors.TextMuted
+                    )
+                    Spacer(Modifier.width(4.dp))
+                    Icon(
+                        imageVector = Icons.Rounded.Close,
+                        contentDescription = "Tutup tab",
+                        tint = StudioColors.TextDim,
+                        modifier = Modifier
+                            .size(14.dp)
+                            .clickable { onCloseTab(tabPath) }
+                    )
+                }
+            }
+        }
+
+        // Toolbar
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(14.dp))
+                .background(StudioColors.Surface)
+                .border(1.dp, StudioColors.Border, RoundedCornerShape(14.dp))
+                .padding(horizontal = 6.dp, vertical = 4.dp),
+            verticalAlignment = Alignment.CenterVertically,
+            horizontalArrangement = Arrangement.SpaceBetween
+        ) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                IconButton(onClick = onToggleFind, modifier = Modifier.size(34.dp)) {
+                    Icon(
+                        Icons.Rounded.Search,
+                        contentDescription = "Find & Replace",
+                        tint = if (state.showFindBar) StudioColors.Cyan else StudioColors.TextMuted,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+                IconButton(onClick = onToggleWordWrap, modifier = Modifier.size(34.dp)) {
+                    Icon(
+                        Icons.Rounded.WrapText,
+                        contentDescription = "Word Wrap",
+                        tint = if (state.wordWrap) StudioColors.Cyan else StudioColors.TextMuted,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+                Text(
+                    text = "A-",
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = StudioColors.TextMuted,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .clickable { onChangeFontSize(-1) }
+                        .padding(horizontal = 7.dp, vertical = 5.dp)
+                )
+                Text(
+                    text = "A+",
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = StudioColors.TextMuted,
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(8.dp))
+                        .clickable { onChangeFontSize(1) }
+                        .padding(horizontal = 7.dp, vertical = 5.dp)
+                )
+                if (dirty) {
+                    IconButton(onClick = onDiscardFile, modifier = Modifier.size(34.dp)) {
+                        Icon(
+                            Icons.Rounded.Restore,
+                            contentDescription = "Batal ubah",
+                            tint = StudioColors.Rose,
+                            modifier = Modifier.size(18.dp)
+                        )
+                    }
+                }
+            }
+
+            Row(
+                modifier = Modifier
+                    .clip(RoundedCornerShape(10.dp))
+                    .background(if (dirty) StudioColors.Cyan else StudioColors.SurfaceElevated)
+                    .clickable(onClick = onStageFile)
+                    .padding(horizontal = 10.dp, vertical = 6.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Icon(
+                    Icons.Rounded.Check,
+                    contentDescription = null,
+                    tint = if (dirty) StudioColors.DarkOnAccent else StudioColors.TextMuted,
+                    modifier = Modifier.size(14.dp)
+                )
+                Spacer(Modifier.width(4.dp))
+                Text(
+                    text = if (dirty) "Stage Diff" else "Tersimpan",
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = if (dirty) StudioColors.DarkOnAccent else StudioColors.TextMuted
+                )
+            }
+        }
+
+        // Find & Replace Bar
+        if (state.showFindBar) {
+            val fieldColors = OutlinedTextFieldDefaults.colors(
+                focusedBorderColor = StudioColors.Cyan,
+                unfocusedBorderColor = StudioColors.Border,
+                focusedTextColor = StudioColors.TextPrimary,
+                unfocusedTextColor = StudioColors.TextPrimary,
+                focusedContainerColor = Color(0xFF0A0D14),
+                unfocusedContainerColor = Color(0xFF0A0D14)
+            )
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(StudioColors.Surface)
+                    .border(1.dp, StudioColors.Border, RoundedCornerShape(14.dp))
+                    .padding(10.dp),
+                verticalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    OutlinedTextField(
+                        value = state.findQuery,
+                        onValueChange = onFindQueryChange,
+                        placeholder = { Text("Cari...", fontSize = 11.sp) },
+                        singleLine = true,
+                        colors = fieldColors,
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier.weight(1f)
+                    )
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(if (state.useRegex) Color(0x3338BDF8) else StudioColors.SurfaceElevated)
+                            .border(
+                                1.dp,
+                                if (state.useRegex) StudioColors.Cyan else StudioColors.Border,
+                                RoundedCornerShape(10.dp)
+                            )
+                            .clickable(onClick = onToggleRegex)
+                            .padding(horizontal = 10.dp, vertical = 14.dp)
+                    ) {
+                        Text(
+                            text = ".*",
+                            fontSize = 11.sp,
+                            fontFamily = FontFamily.Monospace,
+                            fontWeight = FontWeight.Bold,
+                            color = if (state.useRegex) StudioColors.Cyan else StudioColors.TextMuted
+                        )
+                    }
+                }
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                ) {
+                    OutlinedTextField(
+                        value = state.replaceQuery,
+                        onValueChange = onReplaceQueryChange,
+                        placeholder = { Text("Ganti dengan...", fontSize = 11.sp) },
+                        singleLine = true,
+                        colors = fieldColors,
+                        shape = RoundedCornerShape(10.dp),
+                        modifier = Modifier.weight(1f)
+                    )
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(10.dp))
+                            .background(StudioColors.Cyan)
+                            .clickable(onClick = onApplyReplace)
+                            .padding(horizontal = 14.dp, vertical = 14.dp)
+                    ) {
+                        Text(
+                            text = "Ganti",
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = StudioColors.DarkOnAccent
+                        )
+                    }
+                }
+            }
+        }
+
+        // Main Code Editor Surface with Line Numbers
+        val vScroll = rememberScrollState()
+        val hScroll = rememberScrollState()
+        Column(
+            modifier = Modifier
+                .weight(1f)
+                .fillMaxWidth()
+                .clip(RoundedCornerShape(16.dp))
+                .background(Color(0xFF0A0D14))
+                .border(1.dp, StudioColors.Border, RoundedCornerShape(16.dp))
+        ) {
+            Row(
+                modifier = Modifier
+                    .weight(1f)
+                    .fillMaxWidth()
+                    .verticalScroll(vScroll)
+            ) {
+                // Line Numbers Gutter
+                Column(
+                    modifier = Modifier
+                        .background(Color(0xFF070A10))
+                        .padding(horizontal = 8.dp, vertical = 12.dp),
+                    horizontalAlignment = Alignment.End
+                ) {
+                    val lineNumStyle = TextStyle(
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = state.editorFontSizeSp.sp,
+                        lineHeight = (state.editorFontSizeSp * 1.55f).sp,
+                        color = StudioColors.TextDim
+                    )
+                    for (i in 1..lineCount) {
+                        Text(text = i.toString(), style = lineNumStyle)
+                    }
+                }
+
+                // Editable Text Surface
+                val codeMod = if (state.wordWrap) {
+                    Modifier
+                        .weight(1f)
+                        .padding(12.dp)
+                } else {
+                    Modifier
+                        .weight(1f)
+                        .horizontalScroll(hScroll)
+                        .padding(12.dp)
+                }
+                BasicTextField(
+                    value = content,
+                    onValueChange = onContentChange,
+                    cursorBrush = SolidColor(StudioColors.Cyan),
+                    textStyle = TextStyle(
+                        fontFamily = FontFamily.Monospace,
+                        fontSize = state.editorFontSizeSp.sp,
+                        lineHeight = (state.editorFontSizeSp * 1.55f).sp,
+                        color = StudioColors.TextPrimary
+                    ),
+                    modifier = codeMod
+                )
+            }
+
+            // Status Bar
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .background(Color(0xFF070A10))
+                    .padding(horizontal = 12.dp, vertical = 6.dp),
+                horizontalArrangement = Arrangement.SpaceBetween
+            ) {
+                Text(
+                    text = "${activeMeta?.language ?: "Text"} · UTF-8",
+                    fontSize = 10.sp,
+                    fontFamily = FontFamily.Monospace,
+                    color = StudioColors.TextMuted
+                )
+                Text(
+                    text = "$lineCount baris · ${content.length} kar · ${state.editorFontSizeSp}sp",
+                    fontSize = 10.sp,
+                    fontFamily = FontFamily.Monospace,
+                    color = StudioColors.TextMuted
+                )
+            }
+        }
+
+        // Quick Coding Symbol Bar
+        val symbols = listOf(
+            "TAB" to "    ",
+            "{ }" to "{}",
+            "( )" to "()",
+            "->" to " -> ",
+            "val " to "val ",
+            "fun " to "fun ",
+            "::" to "::",
+            "\"\"" to "\"\""
+        )
+        Row(
+            modifier = Modifier
+                .fillMaxWidth()
+                .horizontalScroll(rememberScrollState()),
+            horizontalArrangement = Arrangement.spacedBy(6.dp)
+        ) {
+            symbols.forEach { (label, payload) ->
+                Box(
+                    modifier = Modifier
+                        .clip(RoundedCornerShape(10.dp))
+                        .background(StudioColors.SurfaceElevated)
+                        .border(1.dp, StudioColors.Border, RoundedCornerShape(10.dp))
+                        .clickable { onInsertSymbol(payload) }
+                        .padding(horizontal = 12.dp, vertical = 8.dp)
+                ) {
+                    Text(
+                        text = label,
+                        fontSize = 11.sp,
+                        fontFamily = FontFamily.Monospace,
+                        fontWeight = FontWeight.Bold,
+                        color = StudioColors.Cyan
+                    )
+                }
+            }
+        }
+    }
+}

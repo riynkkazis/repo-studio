@@ -1,0 +1,4 @@
+<resources>
+    <string name="app_name">RepoStudio</string>
+    <string name="app_tagline">Kotlin Mobile Workspace</string>
+</resources>

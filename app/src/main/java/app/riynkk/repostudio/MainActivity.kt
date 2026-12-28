@@ -1,0 +1,217 @@
+package app.riynkk.repostudio
+
+import android.os.Bundle
+import androidx.activity.ComponentActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.compose.setContent
+import androidx.activity.enableEdgeToEdge
+import androidx.activity.result.contract.ActivityResultContracts
+import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.fadeIn
+import androidx.compose.animation.fadeOut
+import androidx.compose.animation.slideInHorizontally
+import androidx.compose.animation.slideOutHorizontally
+import androidx.compose.animation.togetherWith
+import androidx.compose.foundation.background
+import androidx.compose.foundation.layout.Box
+import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Row
+import androidx.compose.foundation.layout.Spacer
+import androidx.compose.foundation.layout.fillMaxSize
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.safeDrawingPadding
+import androidx.compose.foundation.layout.size
+import androidx.compose.foundation.layout.width
+import androidx.compose.foundation.shape.RoundedCornerShape
+import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.Code
+import androidx.compose.material3.Icon
+import androidx.compose.material3.Surface
+import androidx.compose.material3.Text
+import androidx.compose.runtime.Composable
+import androidx.compose.ui.Alignment
+import androidx.compose.ui.Modifier
+import androidx.compose.ui.draw.clip
+import androidx.compose.ui.graphics.Brush
+import androidx.compose.ui.text.font.FontWeight
+import androidx.compose.ui.unit.dp
+import androidx.compose.ui.unit.sp
+import androidx.lifecycle.viewmodel.compose.viewModel
+import app.riynkk.repostudio.data.AppScreen
+import app.riynkk.repostudio.ui.components.FloatingBottomNav
+import app.riynkk.repostudio.ui.components.StatusToastBanner
+import app.riynkk.repostudio.ui.screens.AboutScreen
+import app.riynkk.repostudio.ui.screens.DeveloperScreen
+import app.riynkk.repostudio.ui.screens.EditorScreen
+import app.riynkk.repostudio.ui.screens.GitScreen
+import app.riynkk.repostudio.ui.screens.HomeScreen
+import app.riynkk.repostudio.ui.screens.SplashScreen
+import app.riynkk.repostudio.ui.theme.RepoStudioTheme
+import app.riynkk.repostudio.ui.theme.StudioColors
+import app.riynkk.repostudio.viewmodel.StudioViewModel
+
+class MainActivity : ComponentActivity() {
+    override fun onCreate(savedInstanceState: Bundle?) {
+        super.onCreate(savedInstanceState)
+        enableEdgeToEdge()
+        setContent {
+            RepoStudioTheme {
+                Surface(
+                    modifier = Modifier.fillMaxSize(),
+                    color = StudioColors.ObsidianBg
+                ) {
+                    RepoStudioRoot()
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun RepoStudioRoot(vm: StudioViewModel = viewModel()) {
+    val state = vm.uiState
+
+    val openZipLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        if (uri != null) vm.importZip(uri)
+    }
+
+    val createZipLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.CreateDocument("application/zip")
+    ) { uri ->
+        if (uri != null) vm.exportZip(uri)
+    }
+
+    if (state.showSplash) {
+        SplashScreen(onFinished = { vm.finishSplash() })
+        return
+    }
+
+    Box(
+        modifier = Modifier
+            .fillMaxSize()
+            .background(StudioColors.ObsidianBg)
+            .safeDrawingPadding()
+    ) {
+        Column(modifier = Modifier.fillMaxSize()) {
+            // Top Bar
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .padding(horizontal = 16.dp, vertical = 10.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Box(
+                    modifier = Modifier
+                        .size(34.dp)
+                        .clip(RoundedCornerShape(11.dp))
+                        .background(Brush.linearGradient(listOf(StudioColors.Cyan, StudioColors.Indigo))),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(
+                        imageVector = Icons.Rounded.Code,
+                        contentDescription = null,
+                        tint = StudioColors.DarkOnAccent,
+                        modifier = Modifier.size(18.dp)
+                    )
+                }
+                Spacer(Modifier.width(10.dp))
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(
+                        text = when (state.currentScreen) {
+                            AppScreen.HOME -> "RepoStudio"
+                            AppScreen.EDITOR -> state.activeFilePath?.substringAfterLast('/') ?: "Editor"
+                            AppScreen.GIT -> "Git & Actions"
+                            AppScreen.ABOUT -> "About"
+                            AppScreen.DEVELOPER -> "Developer"
+                        },
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.ExtraBold,
+                        color = StudioColors.TextPrimary
+                    )
+                    Text(
+                        text = if (state.projectLabel == "Belum ada proyek") "Kotlin Mobile Workspace" else "${state.projectLabel} · ${state.activeBranch}",
+                        fontSize = 11.sp,
+                        color = StudioColors.TextMuted
+                    )
+                }
+            }
+
+            StatusToastBanner(
+                statusMessage = state.statusMessage,
+                errorMessage = state.errorMessage,
+                onDismiss = { vm.clearBanner() }
+            )
+
+            AnimatedContent(
+                targetState = state.currentScreen,
+                transitionSpec = {
+                    (fadeIn() + slideInHorizontally { it / 12 }) togetherWith
+                        (fadeOut() + slideOutHorizontally { -it / 12 })
+                },
+                label = "screenTransition",
+                modifier = Modifier.weight(1f)
+            ) { screen ->
+                when (screen) {
+                    AppScreen.HOME -> HomeScreen(
+                        state = state,
+                        onRepoUrlChange = vm::updateRepoUrl,
+                        onBranchChange = vm::updateBranchInput,
+                        onTokenChange = vm::updateTokenInput,
+                        onRememberTokenChange = vm::toggleRememberToken,
+                        onOpenGitHub = vm::openGitHubRepository,
+                        onImportZip = { openZipLauncher.launch(arrayOf("application/zip", "application/octet-stream")) },
+                        onExportZip = { createZipLauncher.launch("repostudio-export.zip") },
+                        onSearchChange = vm::updateSearchQuery,
+                        onOpenFile = vm::openFile
+                    )
+
+                    AppScreen.EDITOR -> EditorScreen(
+                        state = state,
+                        onSwitchTab = vm::switchEditorTab,
+                        onCloseTab = vm::closeEditorTab,
+                        onContentChange = vm::updateActiveBuffer,
+                        onInsertSymbol = vm::insertSymbol,
+                        onStageFile = vm::stageActiveFile,
+                        onDiscardFile = vm::discardActiveChanges,
+                        onToggleFind = vm::toggleFindBar,
+                        onFindQueryChange = vm::updateFindQuery,
+                        onReplaceQueryChange = vm::updateReplaceQuery,
+                        onToggleRegex = vm::toggleRegex,
+                        onApplyReplace = vm::applyReplaceInActiveFile,
+                        onToggleWordWrap = vm::toggleWordWrap,
+                        onChangeFontSize = vm::changeFontSize,
+                        onGoHome = { vm.navigate(AppScreen.HOME) }
+                    )
+
+                    AppScreen.GIT -> GitScreen(
+                        state = state,
+                        onSwitchBranch = vm::switchBranch,
+                        onRemoveStaged = vm::removeStagedChange,
+                        onCommitMessageChange = vm::updateCommitMessage,
+                        onCommitPush = vm::commitAndPushToGitHub,
+                        onRefreshActions = vm::refreshActions,
+                        onTriggerWorkflow = vm::triggerWorkflow
+                    )
+
+                    AppScreen.ABOUT -> AboutScreen(
+                        hasSavedToken = state.hasSavedToken,
+                        onReplaySplash = vm::replaySplash,
+                        onClearToken = vm::clearSavedToken
+                    )
+
+                    AppScreen.DEVELOPER -> DeveloperScreen()
+                }
+            }
+        }
+
+        FloatingBottomNav(
+            currentScreen = state.currentScreen,
+            stagedCount = state.stagedChanges.size,
+            onSelect = vm::navigate,
+            modifier = Modifier.align(Alignment.BottomCenter)
+        )
+    }
+}
