@@ -999,6 +999,84 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
+    fun cancelWorkflowRun(run: WorkflowRunInfo) {
+        if (uiState.source != ProjectSource.GITHUB) return
+        val token = resolveActiveToken()
+        if (token.isBlank()) {
+            uiState = uiState.copy(errorMessage = "Token GitHub diperlukan untuk membatalkan workflow.")
+            return
+        }
+        viewModelScope.launch {
+            uiState = uiState.copy(isRefreshingActions = true, errorMessage = null)
+            try {
+                githubApi.cancelWorkflowRun(uiState.owner, uiState.repoName, run.id, token)
+                uiState = uiState.copy(statusMessage = "Permintaan batal dikirim untuk ${run.name}.")
+                refreshActions()
+            } catch (e: Exception) {
+                uiState = uiState.copy(isRefreshingActions = false, errorMessage = e.message ?: "Gagal membatalkan workflow.")
+            }
+        }
+    }
+
+    fun deleteWorkflowRun(run: WorkflowRunInfo) {
+        if (uiState.source != ProjectSource.GITHUB) return
+        val token = resolveActiveToken()
+        if (token.isBlank()) {
+            uiState = uiState.copy(errorMessage = "Token GitHub diperlukan untuk menghapus log run.")
+            return
+        }
+        viewModelScope.launch {
+            uiState = uiState.copy(isRefreshingActions = true, errorMessage = null)
+            try {
+                githubApi.deleteWorkflowRun(uiState.owner, uiState.repoName, run.id, token)
+                uiState = uiState.copy(
+                    workflowRuns = uiState.workflowRuns.filterNot { it.id == run.id },
+                    isRefreshingActions = false,
+                    statusMessage = "Run ${run.name} berhasil dihapus."
+                )
+            } catch (e: Exception) {
+                uiState = uiState.copy(isRefreshingActions = false, errorMessage = e.message ?: "Gagal menghapus run workflow.")
+            }
+        }
+    }
+
+    fun deleteAllWorkflowRuns() {
+        if (uiState.source != ProjectSource.GITHUB) return
+        val token = resolveActiveToken()
+        if (token.isBlank()) {
+            uiState = uiState.copy(errorMessage = "Token GitHub diperlukan untuk menghapus seluruh run.")
+            return
+        }
+        val deletable = uiState.workflowRuns.filter { it.status == "completed" }
+        if (deletable.isEmpty()) {
+            uiState = uiState.copy(statusMessage = "Tidak ada run selesai yang dapat dihapus.")
+            return
+        }
+        viewModelScope.launch {
+            uiState = uiState.copy(isRefreshingActions = true, errorMessage = null)
+            var deletedCount = 0
+            var failedCount = 0
+            for (run in deletable) {
+                try {
+                    githubApi.deleteWorkflowRun(uiState.owner, uiState.repoName, run.id, token)
+                    deletedCount++
+                } catch (_: Exception) {
+                    failedCount++
+                }
+            }
+            val runs = try {
+                githubApi.getWorkflowRuns(uiState.owner, uiState.repoName, token)
+            } catch (_: Exception) {
+                uiState.workflowRuns.filterNot { it.status == "completed" }
+            }
+            uiState = uiState.copy(
+                workflowRuns = runs,
+                isRefreshingActions = false,
+                statusMessage = "$deletedCount run dihapus" + if (failedCount > 0) ", $failedCount gagal." else "."
+            )
+        }
+    }
+
     fun triggerWorkflow(workflow: WorkflowInfo) {
         if (uiState.source != ProjectSource.GITHUB) return
         val token = resolveActiveToken()

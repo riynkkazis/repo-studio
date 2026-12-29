@@ -46,6 +46,7 @@ import app.riynkk.repostudio.ui.theme.StudioColors
 
 @Composable
 fun AboutScreen(
+    hasSavedToken: Boolean,
     onReplaySplash: () -> Unit, // kept for signature compatibility; button removed per UX feedback
     onClearToken: () -> Unit
 ) {
@@ -162,7 +163,7 @@ fun AboutScreen(
                 ) {
                     Icon(Icons.Rounded.DeleteOutline, null, tint = StudioColors.Rose, modifier = Modifier.size(16.dp))
                     Spacer(Modifier.width(6.dp))
-                    Text("Hapus Token", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = StudioColors.Rose)
+                    Text(if (hasSavedToken) "Hapus Token" else "Token Kosong", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = if (hasSavedToken) StudioColors.Rose else StudioColors.TextDim)
                 }
             }
         }

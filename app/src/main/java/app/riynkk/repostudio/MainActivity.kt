@@ -228,7 +228,10 @@ private fun RepoStudioRoot(vm: StudioViewModel = viewModel()) {
                         onToggleSelectSyncPath = vm::toggleSelectedSyncPath,
                         onPushSyncPlan = vm::pushSyncPlanToGitHub,
                         onRefreshActions = vm::refreshActions,
-                        onTriggerWorkflow = vm::triggerWorkflow
+                        onTriggerWorkflow = vm::triggerWorkflow,
+                        onCancelWorkflowRun = vm::cancelWorkflowRun,
+                        onDeleteWorkflowRun = vm::deleteWorkflowRun,
+                        onDeleteAllWorkflowRuns = vm::deleteAllWorkflowRuns
                     )
 
                     AppScreen.STUDIOS -> StudiosScreen(

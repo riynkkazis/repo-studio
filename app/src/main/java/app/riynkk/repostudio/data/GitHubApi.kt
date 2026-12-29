@@ -347,6 +347,16 @@ class GitHubApi {
             request("POST", "/repos/$owner/$repo/actions/workflows/$workflowId/dispatches", token, payload)
         }
 
+    suspend fun cancelWorkflowRun(owner: String, repo: String, runId: Long, token: String) =
+        withContext(Dispatchers.IO) {
+            request("POST", "/repos/$owner/$repo/actions/runs/$runId/cancel", token, "{}")
+        }
+
+    suspend fun deleteWorkflowRun(owner: String, repo: String, runId: Long, token: String) =
+        withContext(Dispatchers.IO) {
+            request("DELETE", "/repos/$owner/$repo/actions/runs/$runId", token)
+        }
+
     private fun request(method: String, endpoint: String, token: String, jsonBody: String? = null): String {
         val conn = try {
             val url = URL("https://api.github.com$endpoint")

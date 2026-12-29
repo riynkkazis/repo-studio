@@ -36,6 +36,15 @@ import androidx.compose.ui.platform.LocalClipboardManager
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.platform.LocalUriHandler
 import androidx.compose.ui.text.AnnotatedString
+import androidx.compose.material.icons.rounded.DeleteOutline
+import androidx.compose.material.icons.rounded.Stop
+import androidx.compose.material3.AlertDialog
+import androidx.compose.material3.TextButton
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
+import app.riynkk.repostudio.data.WorkflowRunInfo
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.CloudUpload
@@ -81,7 +90,10 @@ fun GitScreen(
     onToggleSelectSyncPath: (String) -> Unit,
     onPushSyncPlan: () -> Unit,
     onRefreshActions: () -> Unit,
-    onTriggerWorkflow: (WorkflowInfo) -> Unit
+    onTriggerWorkflow: (WorkflowInfo) -> Unit,
+    onCancelWorkflowRun: (WorkflowRunInfo) -> Unit,
+    onDeleteWorkflowRun: (WorkflowRunInfo) -> Unit,
+    onDeleteAllWorkflowRuns: () -> Unit
 ) {
     val fieldColors = OutlinedTextFieldDefaults.colors(
         focusedBorderColor = StudioColors.Cyan,
@@ -424,8 +436,43 @@ fun GitScreen(
                         val uriHandler = LocalUriHandler.current
                         val clipboard = LocalClipboardManager.current
                         val ctx = LocalContext.current
+                        var confirmDeleteAll by remember { mutableStateOf(false) }
+                        if (confirmDeleteAll) {
+                            AlertDialog(
+                                onDismissRequest = { confirmDeleteAll = false },
+                                title = { Text("Hapus Semua Run Selesai?") },
+                                text = { Text("Seluruh riwayat run GitHub Actions yang berstatus selesai pada daftar ini akan dihapus permanen.") },
+                                confirmButton = {
+                                    TextButton(onClick = {
+                                        confirmDeleteAll = false
+                                        onDeleteAllWorkflowRuns()
+                                    }) { Text("Hapus Semua", color = StudioColors.Rose) }
+                                },
+                                dismissButton = {
+                                    TextButton(onClick = { confirmDeleteAll = false }) { Text("Batal") }
+                                }
+                            )
+                        }
                         Spacer(Modifier.height(10.dp))
-                        Text("Run Terbaru (ketuk untuk buka / salin URL)", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = StudioColors.TextMuted)
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text("Run Terbaru", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = StudioColors.TextMuted)
+                            if (state.workflowRuns.any { it.status == "completed" }) {
+                                Text(
+                                    text = "Hapus Semua",
+                                    fontSize = 10.sp,
+                                    fontWeight = FontWeight.Bold,
+                                    color = StudioColors.Rose,
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(8.dp))
+                                        .clickable { confirmDeleteAll = true }
+                                        .padding(horizontal = 6.dp, vertical = 2.dp)
+                                )
+                            }
+                        }
                         Spacer(Modifier.height(4.dp))
                         state.workflowRuns.forEach { run ->
                             val statusColor = when (run.conclusion ?: run.status) {
@@ -485,6 +532,26 @@ fun GitScreen(
                                         contentDescription = "Buka run di browser",
                                         tint = StudioColors.Cyan,
                                         modifier = Modifier.size(16.dp)
+                                    )
+                                }
+                                Spacer(Modifier.width(6.dp))
+                                if (run.status != "completed") {
+                                    Icon(
+                                        Icons.Rounded.Stop,
+                                        contentDescription = "Batalkan workflow",
+                                        tint = StudioColors.Amber,
+                                        modifier = Modifier
+                                            .size(16.dp)
+                                            .clickable { onCancelWorkflowRun(run) }
+                                    )
+                                } else {
+                                    Icon(
+                                        Icons.Rounded.DeleteOutline,
+                                        contentDescription = "Hapus run workflow",
+                                        tint = StudioColors.Rose,
+                                        modifier = Modifier
+                                            .size(16.dp)
+                                            .clickable { onDeleteWorkflowRun(run) }
                                     )
                                 }
                             }
