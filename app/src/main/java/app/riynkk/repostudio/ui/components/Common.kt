@@ -26,8 +26,8 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Code
 import androidx.compose.material.icons.rounded.Home
-import androidx.compose.material.icons.rounded.Info
-import androidx.compose.material.icons.rounded.Person
+import androidx.compose.material.icons.rounded.AutoAwesome
+import androidx.compose.material.icons.rounded.MoreHoriz
 import androidx.compose.material.icons.rounded.Source
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
@@ -119,9 +119,9 @@ fun FloatingBottomNav(
     val items = listOf(
         Triple(AppScreen.HOME, Icons.Rounded.Home, "Home"),
         Triple(AppScreen.EDITOR, Icons.Rounded.Code, "Editor"),
+        Triple(AppScreen.STUDIOS, Icons.Rounded.AutoAwesome, "Studio"),
         Triple(AppScreen.GIT, Icons.Rounded.Source, "Git"),
-        Triple(AppScreen.ABOUT, Icons.Rounded.Info, "About"),
-        Triple(AppScreen.DEVELOPER, Icons.Rounded.Person, "Dev")
+        Triple(AppScreen.MORE, Icons.Rounded.MoreHoriz, "More")
     )
 
     Row(

@@ -113,27 +113,87 @@ class GitHubApi {
             val body = request("GET", "/repos/$owner/$repo/git/trees/$baseTreeSha?recursive=1", token)
             val json = parseJsonObject(body, "Git Tree")
             val truncated = json.optBoolean("truncated", false)
-            val tree = json.optJSONArray("tree") ?: JSONArray()
-            val files = buildList {
-                for (i in 0 until tree.length()) {
-                    val item = tree.getJSONObject(i)
-                    if (item.optString("type") == "blob") {
-                        val path = item.getString("path")
-                        val sha = item.optString("sha", "")
-                        add(
-                            RepoFile(
-                                path = path,
-                                size = item.optLong("size", 0L),
-                                isBinary = isLikelyBinary(path),
-                                blobSha = sha
+
+            if (!truncated) {
+                val tree = json.optJSONArray("tree") ?: JSONArray()
+                val files = buildList {
+                    for (i in 0 until tree.length()) {
+                        val item = tree.getJSONObject(i)
+                        if (item.optString("type") == "blob") {
+                            val path = item.getString("path")
+                            val sha = item.optString("sha", "")
+                            add(
+                                RepoFile(
+                                    path = path,
+                                    size = item.optLong("size", 0L),
+                                    isBinary = isLikelyBinary(path),
+                                    blobSha = sha
+                                )
                             )
+                        }
+                    }
+                }.sortedBy { it.path.lowercase() }
+                return@withContext GitHubTreeResult(files = files, headCommitSha = headSha, truncated = false)
+            }
+
+            // Fallback: fetch complete tree iteratively (non-recursive BFS) when recursive=1 is truncated
+            val fallback = fetchCompleteTreeNonRecursive(owner, repo, baseTreeSha, token)
+            GitHubTreeResult(
+                files = fallback.first.sortedBy { it.path.lowercase() },
+                headCommitSha = headSha,
+                truncated = fallback.second
+            )
+        }
+
+    private fun fetchCompleteTreeNonRecursive(
+        owner: String,
+        repo: String,
+        rootTreeSha: String,
+        token: String,
+        maxTreeRequests: Int = 400
+    ): Pair<List<RepoFile>, Boolean> {
+        val queue = ArrayDeque<Pair<String, String>>() // (treeSha, prefixPath)
+        queue.add(rootTreeSha to "")
+        val files = mutableListOf<RepoFile>()
+        var requests = 0
+        var stillTruncated = false
+
+        while (queue.isNotEmpty()) {
+            if (requests >= maxTreeRequests) {
+                stillTruncated = true
+                break
+            }
+            val (treeSha, prefix) = queue.removeFirst()
+            requests++
+            val body = request("GET", "/repos/$owner/$repo/git/trees/$treeSha", token)
+            val json = parseJsonObject(body, "Git Subtree")
+            if (json.optBoolean("truncated", false)) {
+                stillTruncated = true
+                break
+            }
+            val items = json.optJSONArray("tree") ?: JSONArray()
+            for (i in 0 until items.length()) {
+                val item = items.getJSONObject(i)
+                val name = item.optString("path", "")
+                val fullPath = if (prefix.isEmpty()) name else "$prefix/$name"
+                when (item.optString("type")) {
+                    "blob" -> files.add(
+                        RepoFile(
+                            path = fullPath,
+                            size = item.optLong("size", 0L),
+                            isBinary = isLikelyBinary(fullPath),
+                            blobSha = item.optString("sha", "")
                         )
+                    )
+                    "tree" -> {
+                        val subSha = item.optString("sha", "")
+                        if (subSha.isNotBlank()) queue.add(subSha to fullPath)
                     }
                 }
-            }.sortedBy { it.path.lowercase() }
-
-            GitHubTreeResult(files = files, headCommitSha = headSha, truncated = truncated)
+            }
         }
+        return files to stillTruncated
+    }
 
     suspend fun getFileContentBytes(
         owner: String,

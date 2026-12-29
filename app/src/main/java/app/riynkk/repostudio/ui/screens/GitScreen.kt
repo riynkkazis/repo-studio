@@ -43,6 +43,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.riynkk.repostudio.data.ProjectSource
+import app.riynkk.repostudio.data.SyncConflictMode
 import app.riynkk.repostudio.data.WorkflowInfo
 import app.riynkk.repostudio.ui.components.DiffBlock
 import app.riynkk.repostudio.ui.components.GlassCard
@@ -59,6 +60,9 @@ fun GitScreen(
     onCommitPush: () -> Unit,
     onToggleConfirmDelete: (String) -> Unit,
     onConfirmAllDeletes: (Boolean) -> Unit,
+    onConflictModeChange: (SyncConflictMode) -> Unit,
+    onOverwriteConfirmedChange: (Boolean) -> Unit,
+    onToggleSelectSyncPath: (String) -> Unit,
     onPushSyncPlan: () -> Unit,
     onRefreshActions: () -> Unit,
     onTriggerWorkflow: (WorkflowInfo) -> Unit
@@ -88,7 +92,7 @@ fun GitScreen(
                     )
                     Spacer(Modifier.height(6.dp))
                     Text(
-                        text = "+${plan.added.size} baru · ~${plan.modified.size} berubah · R${plan.renamed.size} rename · -${plan.deleted.size} hilang di ZIP",
+                        text = "+${plan.added.size} baru · ~${plan.modified.size} ubah · R${plan.renamed.size} rename · -${plan.deleted.size} hilang · =${plan.unchangedCount} sama",
                         fontSize = 11.sp,
                         fontFamily = FontFamily.Monospace,
                         color = StudioColors.Cyan
@@ -108,6 +112,77 @@ fun GitScreen(
                             Icon(Icons.Rounded.Warning, null, tint = StudioColors.Amber, modifier = Modifier.size(18.dp))
                             Spacer(Modifier.width(8.dp))
                             Text(plan.warningMessage, fontSize = 11.sp, color = StudioColors.TextPrimary)
+                        }
+                    }
+
+                    if (plan.conflictingPaths.isNotEmpty() || plan.hasRemoteConflict) {
+                        Spacer(Modifier.height(8.dp))
+                        Text("Resolusi Konflik:", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = StudioColors.Amber)
+                        Spacer(Modifier.height(4.dp))
+                        Row(modifier = Modifier.horizontalScroll(rememberScrollState()), horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                            SyncConflictMode.entries.forEach { mode ->
+                                val active = state.conflictMode == mode
+                                Box(
+                                    modifier = Modifier
+                                        .clip(RoundedCornerShape(10.dp))
+                                        .background(if (active) StudioColors.Amber else StudioColors.SurfaceElevated)
+                                        .clickable { onConflictModeChange(mode) }
+                                        .padding(horizontal = 10.dp, vertical = 6.dp)
+                                ) {
+                                    Text(mode.label, fontSize = 10.sp, fontWeight = FontWeight.Bold, color = if (active) StudioColors.DarkOnAccent else StudioColors.TextMuted)
+                                }
+                            }
+                        }
+                        if (state.conflictMode == SyncConflictMode.OVERWRITE_CONFLICTS && plan.conflictingPaths.isNotEmpty()) {
+                            Spacer(Modifier.height(6.dp))
+                            Text("File yang akan ditimpa:", fontSize = 10.sp, fontWeight = FontWeight.Bold, color = StudioColors.Rose)
+                            plan.conflictingPaths.forEach { cp ->
+                                Text("• $cp", fontSize = 10.sp, fontFamily = FontFamily.Monospace, color = StudioColors.Rose)
+                            }
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable { onOverwriteConfirmedChange(!state.overwriteConfirmed) }
+                            ) {
+                                Checkbox(
+                                    checked = state.overwriteConfirmed,
+                                    onCheckedChange = onOverwriteConfirmedChange,
+                                    colors = CheckboxDefaults.colors(checkedColor = StudioColors.Rose)
+                                )
+                                Text(
+                                    "Saya mengerti dan menyetujui penimpaan file konflik di atas",
+                                    fontSize = 10.sp,
+                                    color = StudioColors.Rose
+                                )
+                            }
+                        }
+                    }
+
+                    val selectable = plan.added + plan.modified + plan.renamed
+                    if (selectable.isNotEmpty()) {
+                        Spacer(Modifier.height(8.dp))
+                        Text("Pilih Perubahan (${state.selectedSyncPaths.size}/${selectable.size})", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = StudioColors.TextMuted)
+                        selectable.take(10).forEach { entry ->
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable { onToggleSelectSyncPath(entry.path) }
+                            ) {
+                                Checkbox(
+                                    checked = entry.path in state.selectedSyncPaths,
+                                    onCheckedChange = { onToggleSelectSyncPath(entry.path) },
+                                    colors = CheckboxDefaults.colors(checkedColor = StudioColors.Cyan)
+                                )
+                                val tag = when (entry.type) {
+                                    app.riynkk.repostudio.data.SyncChangeType.ADDED -> "+ ${entry.path}"
+                                    app.riynkk.repostudio.data.SyncChangeType.MODIFIED -> "~ ${entry.path}"
+                                    app.riynkk.repostudio.data.SyncChangeType.RENAMED -> "R ${entry.previousPath} -> ${entry.path}"
+                                    else -> entry.path
+                                }
+                                Text(tag, fontSize = 10.sp, fontFamily = FontFamily.Monospace, color = StudioColors.TextPrimary)
+                            }
                         }
                     }
 
@@ -155,10 +230,17 @@ fun GitScreen(
                         modifier = Modifier.fillMaxWidth()
                     )
                     Spacer(Modifier.height(10.dp))
+                    val canPushPlan = !state.isLoading &&
+                        !plan.isTreeTruncated &&
+                        !(state.conflictMode == SyncConflictMode.OVERWRITE_CONFLICTS && plan.conflictingPaths.isNotEmpty() && !state.overwriteConfirmed)
                     GradientActionButton(
-                        text = if (state.isLoading) "Mengirim..." else "Kirim 1 Commit Sinkronisasi",
+                        text = when {
+                            plan.isTreeTruncated -> "Diblokir (Tree Terpotong)"
+                            state.isLoading -> "Mengirim..."
+                            else -> "Kirim 1 Commit Sinkronisasi"
+                        },
                         icon = Icons.Rounded.CloudUpload,
-                        enabled = !state.isLoading,
+                        enabled = canPushPlan,
                         modifier = Modifier.fillMaxWidth(),
                         onClick = onPushSyncPlan
                     )

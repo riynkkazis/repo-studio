@@ -7,7 +7,14 @@ import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
+import app.riynkk.repostudio.data.AppIdentityEngine
+import app.riynkk.repostudio.data.AppIdentityInfo
 import app.riynkk.repostudio.data.AppScreen
+import app.riynkk.repostudio.data.AppearanceEngine
+import app.riynkk.repostudio.data.LanguageEngine
+import app.riynkk.repostudio.data.RebrandPlan
+import app.riynkk.repostudio.data.StudioTab
+import app.riynkk.repostudio.data.ThemePalette
 import app.riynkk.repostudio.data.DiffLine
 import app.riynkk.repostudio.data.DiffType
 import app.riynkk.repostudio.data.DiffUtils
@@ -21,6 +28,7 @@ import app.riynkk.repostudio.data.ProjectSource
 import app.riynkk.repostudio.data.RepoFile
 import app.riynkk.repostudio.data.StagedChange
 import app.riynkk.repostudio.data.SyncChangeType
+import app.riynkk.repostudio.data.SyncConflictMode
 import app.riynkk.repostudio.data.SyncPlan
 import app.riynkk.repostudio.data.TokenStore
 import app.riynkk.repostudio.data.WorkflowInfo
@@ -53,6 +61,7 @@ data class StudioUiState(
     val repoName: String = "",
     val activeBranch: String = "main",
     val baseCommitSha: String? = null,
+    val baseFileBlobs: Map<String, String> = emptyMap(),
     val branches: List<String> = emptyList(),
     val projectLabel: String = "Belum ada proyek",
     val files: List<RepoFile> = emptyList(),
@@ -80,9 +89,22 @@ data class StudioUiState(
     val commitMessage: String = "feat: update files via RepoStudio Android",
     val syncPlan: SyncPlan? = null,
     val confirmedDeletePaths: Set<String> = emptySet(),
+    val selectedSyncPaths: Set<String> = emptySet(),
+    val conflictMode: SyncConflictMode = SyncConflictMode.SKIP_CONFLICTS,
+    val overwriteConfirmed: Boolean = false,
     val workflows: List<WorkflowInfo> = emptyList(),
-    val workflowRuns: List<WorkflowRunInfo> = emptyList()
+    val workflowRuns: List<WorkflowRunInfo> = emptyList(),
+
+    // Studios
+    val activeStudioTab: StudioTab = StudioTab.IDENTITY,
+    val identityInfo: AppIdentityInfo = AppIdentityInfo(),
+    val rebrandPlan: RebrandPlan? = null,
+    val lastRebrandSnapshot: Map<String, String> = emptyMap(),
+    val appearancePalette: ThemePalette = ThemePalette(),
+    val selectedLocalePath: String? = null
 ) {
+    val canRollbackRebrand: Boolean get() = lastRebrandSnapshot.isNotEmpty()
+
     val activeFileContent: String
         get() = activeFilePath?.let { buffers[it] }.orEmpty()
 
@@ -264,6 +286,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                     repoName = repo,
                     activeBranch = targetBranch,
                     baseCommitSha = treeResult.headCommitSha,
+                    baseFileBlobs = treeResult.files.associate { it.path to it.blobSha },
                     branches = if (branches.contains(targetBranch)) branches else listOf(targetBranch) + branches,
                     projectLabel = "$owner/$repo",
                     files = treeResult.files,
@@ -304,6 +327,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                     activeBranch = newBranch,
                     branchInput = newBranch,
                     baseCommitSha = treeResult.headCommitSha,
+                    baseFileBlobs = treeResult.files.associate { it.path to it.blobSha },
                     files = treeResult.files,
                     openTabs = emptyList(),
                     activeFilePath = null,
@@ -419,7 +443,9 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                     localBinaryEntries = uiState.binaryEntries,
                     remoteTree = remoteTree.files,
                     baseCommitSha = uiState.baseCommitSha,
-                    remoteHeadSha = remoteTree.headCommitSha
+                    remoteHeadSha = remoteTree.headCommitSha,
+                    baseFileBlobs = uiState.baseFileBlobs,
+                    isTreeTruncated = remoteTree.truncated
                 )
                 uiState = uiState.copy(
                     isLoading = false,
@@ -429,8 +455,15 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                     activeBranch = branch,
                     syncPlan = plan,
                     confirmedDeletePaths = emptySet(),
+                    selectedSyncPaths = (plan.added + plan.modified + plan.renamed).map { it.path }.toSet(),
+                    conflictMode = if (plan.conflictingPaths.isNotEmpty() || plan.isTreeTruncated) SyncConflictMode.CANCEL else SyncConflictMode.SKIP_CONFLICTS,
+                    overwriteConfirmed = false,
                     currentScreen = AppScreen.GIT,
-                    statusMessage = "Perbandingan selesai: +${plan.added.size} baru, ~${plan.modified.size} ubah, R${plan.renamed.size} rename, -${plan.deleted.size} hilang."
+                    statusMessage = if (plan.isTreeTruncated) {
+                        "Sinkronisasi diblokir: Git Tree remote terpotong (truncated=true)."
+                    } else {
+                        "Perbandingan selesai: +${plan.added.size} baru, ~${plan.modified.size} ubah, R${plan.renamed.size} rename, -${plan.deleted.size} hilang."
+                    }
                 )
             } catch (e: Exception) {
                 uiState = uiState.copy(
@@ -456,70 +489,50 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         uiState = uiState.copy(confirmedDeletePaths = if (confirm) all else emptySet())
     }
 
+    fun setConflictMode(mode: SyncConflictMode) {
+        uiState = uiState.copy(conflictMode = mode, overwriteConfirmed = false)
+    }
+
+    fun setOverwriteConfirmed(confirmed: Boolean) {
+        uiState = uiState.copy(overwriteConfirmed = confirmed)
+    }
+
     fun pushSyncPlanToGitHub() {
         val plan = uiState.syncPlan ?: return
+        if (plan.isTreeTruncated) {
+            uiState = uiState.copy(errorMessage = "Sinkronisasi diblokir karena Git Tree remote terpotong (truncated=true). Muat ulang tree lengkap atau batalkan.")
+            return
+        }
+        if (plan.conflictingPaths.isNotEmpty() && uiState.conflictMode == SyncConflictMode.CANCEL) {
+            uiState = uiState.copy(errorMessage = "Sinkronisasi dibatalkan karena terdapat konflik. Pilih 'Lewati file konflik' atau 'Timpa file konflik' untuk melanjutkan.")
+            return
+        }
+        if (uiState.conflictMode == SyncConflictMode.OVERWRITE_CONFLICTS && plan.conflictingPaths.isNotEmpty() && !uiState.overwriteConfirmed) {
+            uiState = uiState.copy(errorMessage = "Centang konfirmasi overwrite terlebih dahulu sebelum menimpa file konflik.")
+            return
+        }
         val token = resolveActiveToken()
         if (token.isBlank()) {
             uiState = uiState.copy(errorMessage = "Masukkan token GitHub terlebih dahulu untuk mengirim sinkronisasi.")
             return
         }
-        val changes = mutableListOf<StagedChange>()
-        for (entry in plan.added + plan.modified) {
-            changes.add(
-                StagedChange(
-                    path = entry.path,
-                    oldContent = "",
-                    newContent = entry.textContent.orEmpty(),
-                    diffLines = emptyList(),
-                    isBinary = entry.isBinary,
-                    binaryBytes = entry.binaryBytes
-                )
-            )
-        }
-        for (entry in plan.renamed) {
-            if (!entry.previousPath.isNullOrBlank()) {
-                changes.add(
-                    StagedChange(
-                        path = entry.previousPath,
-                        oldContent = "",
-                        newContent = "",
-                        diffLines = emptyList(),
-                        isDeleted = true
-                    )
-                )
-            }
-            changes.add(
-                StagedChange(
-                    path = entry.path,
-                    oldContent = "",
-                    newContent = entry.textContent.orEmpty(),
-                    diffLines = emptyList(),
-                    isBinary = entry.isBinary,
-                    binaryBytes = entry.binaryBytes
-                )
-            )
-        }
-        for (entry in plan.deleted) {
-            if (entry.path in uiState.confirmedDeletePaths) {
-                changes.add(
-                    StagedChange(
-                        path = entry.path,
-                        oldContent = "",
-                        newContent = "",
-                        diffLines = emptyList(),
-                        isDeleted = true
-                    )
-                )
-            }
-        }
+        val changes = GitSyncEngine.materializeChanges(
+            plan = plan,
+            selectedPaths = uiState.selectedSyncPaths,
+            confirmedDeletePaths = uiState.confirmedDeletePaths,
+            conflictMode = uiState.conflictMode,
+            overwriteConfirmed = uiState.overwriteConfirmed
+        )
         if (changes.isEmpty()) {
             uiState = uiState.copy(errorMessage = "Tidak ada perubahan yang dipilih untuk dikirim.")
             return
         }
 
         viewModelScope.launch {
-            uiState = uiState.copy(isLoading = true, loadingLabel = "Mengirim 1 commit sinkronisasi...", errorMessage = null)
+            uiState = uiState.copy(isLoading = true, loadingLabel = "Memvalidasi & mengirim commit sinkronisasi...", errorMessage = null)
             try {
+                // Always verify remote head SHA against the reviewed snapshot (even when overwriting conflicts)
+                val expectedSha = plan.remoteHeadSha
                 val sha = githubApi.commitMultipleFiles(
                     owner = uiState.owner,
                     repo = uiState.repoName,
@@ -527,7 +540,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                     message = uiState.commitMessage,
                     changes = changes,
                     token = token,
-                    expectedHeadSha = plan.remoteHeadSha
+                    expectedHeadSha = expectedSha
                 )
                 uiState = uiState.copy(
                     isLoading = false,
@@ -535,6 +548,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                     baseCommitSha = sha,
                     syncPlan = null,
                     confirmedDeletePaths = emptySet(),
+                    selectedSyncPaths = emptySet(),
                     statusMessage = "Sinkronisasi berhasil dikirim sebagai commit ${sha.take(7)} (${changes.size} operasi)."
                 )
             } catch (e: Exception) {
@@ -957,6 +971,158 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                     errorMessage = e.message ?: "Gagal memicu workflow."
                 )
             }
+        }
+    }
+
+    // ---------- Studios ----------
+    fun selectStudioTab(tab: StudioTab) {
+        if (tab == StudioTab.IDENTITY) {
+            uiState = uiState.copy(activeStudioTab = tab, identityInfo = AppIdentityEngine.readIdentity(uiState.buffers))
+        } else if (tab == StudioTab.APPEARANCE) {
+            uiState = uiState.copy(activeStudioTab = tab, appearancePalette = AppearanceEngine.detectPalette(uiState.buffers))
+        } else {
+            uiState = uiState.copy(activeStudioTab = tab)
+        }
+    }
+
+    fun toggleSelectedSyncPath(path: String) {
+        val next = if (path in uiState.selectedSyncPaths) uiState.selectedSyncPaths - path else uiState.selectedSyncPaths + path
+        uiState = uiState.copy(selectedSyncPaths = next)
+    }
+
+    fun previewRebrand(target: AppIdentityInfo, oldDeveloperName: String) {
+        val plan = AppIdentityEngine.buildRebrandPlan(
+            textContents = uiState.buffers,
+            current = uiState.identityInfo,
+            target = target,
+            oldDeveloperName = oldDeveloperName
+        )
+        uiState = uiState.copy(
+            rebrandPlan = plan,
+            errorMessage = plan.validationError,
+            statusMessage = if (plan.validationError == null) "Pratinjau selesai: ${plan.changes.size} file terdampak." else null
+        )
+    }
+
+    fun applyRebrand() {
+        val plan = uiState.rebrandPlan ?: return
+        if (plan.validationError != null || plan.changes.isEmpty()) return
+        val snapshot = plan.changes.associate { it.path to it.oldContent }
+        val nextBuffers = uiState.buffers.toMutableMap()
+        val nextStaged = uiState.stagedChanges.toMutableMap()
+        for (ch in plan.changes) {
+            nextBuffers[ch.path] = ch.newContent
+            nextStaged[ch.path] = StagedChange(
+                path = ch.path,
+                oldContent = ch.oldContent,
+                newContent = ch.newContent,
+                diffLines = DiffUtils.computeCompactDiff(ch.oldContent, ch.newContent)
+            )
+        }
+        uiState = uiState.copy(
+            buffers = nextBuffers,
+            stagedChanges = nextStaged,
+            lastRebrandSnapshot = snapshot,
+            identityInfo = plan.targetIdentity,
+            rebrandPlan = null,
+            statusMessage = "Rebranding diterapkan ke ${plan.changes.size} file (bisa di-rollback)."
+        )
+    }
+
+    fun rollbackLastRebrand() {
+        if (uiState.lastRebrandSnapshot.isEmpty()) return
+        val nextBuffers = uiState.buffers.toMutableMap()
+        val nextStaged = uiState.stagedChanges.toMutableMap()
+        for ((path, oldContent) in uiState.lastRebrandSnapshot) {
+            nextBuffers[path] = oldContent
+            nextStaged.remove(path)
+        }
+        uiState = uiState.copy(
+            buffers = nextBuffers,
+            stagedChanges = nextStaged,
+            lastRebrandSnapshot = emptyMap(),
+            identityInfo = AppIdentityEngine.readIdentity(nextBuffers),
+            statusMessage = "Rebranding terakhir berhasil di-rollback."
+        )
+    }
+
+    fun applyAppearancePalette(palette: ThemePalette) {
+        try {
+            val res = AppearanceEngine.applyPalette(uiState.buffers, palette)
+            val nextBuffers = uiState.buffers.toMutableMap()
+            val nextFiles = uiState.files.toMutableList()
+            val nextStaged = uiState.stagedChanges.toMutableMap()
+            for ((path, content) in res.updatedFiles) {
+                val old = uiState.originals[path].orEmpty()
+                nextBuffers[path] = content
+                if (nextFiles.none { it.path == path }) {
+                    nextFiles.add(RepoFile(path = path, size = content.length.toLong(), isBinary = false))
+                }
+                nextStaged[path] = StagedChange(path, old, content, DiffUtils.computeCompactDiff(old, content))
+            }
+            uiState = uiState.copy(
+                buffers = nextBuffers,
+                files = nextFiles.sortedBy { it.path.lowercase() },
+                stagedChanges = nextStaged,
+                appearancePalette = palette,
+                statusMessage = res.summary
+            )
+        } catch (e: Exception) {
+            uiState = uiState.copy(errorMessage = e.message ?: "Gagal menerapkan tema.")
+        }
+    }
+
+    fun selectLocalePath(path: String) {
+        uiState = uiState.copy(selectedLocalePath = path)
+    }
+
+    fun addNewLocale(langCode: String) {
+        val clean = langCode.trim().lowercase()
+        if (!clean.matches(Regex("^[a-z]{2,3}(-[r]?[a-zA-Z0-9]{2,4})?$"))) {
+            uiState = uiState.copy(errorMessage = "Kode bahasa tidak valid (contoh: en, id, ja).")
+            return
+        }
+        val basePath = LanguageEngine.findStringResourcePaths(uiState.buffers.keys)
+            .firstOrNull { it.endsWith("values/strings.xml") }
+        val newPath = if (basePath != null && basePath.contains("res/values/strings.xml")) {
+            basePath.replace("res/values/strings.xml", "res/values-$clean/strings.xml")
+        } else {
+            "app/src/main/res/values-$clean/strings.xml"
+        }
+        val baseEntries = if (basePath != null) LanguageEngine.parseStrings(uiState.buffers[basePath].orEmpty()) else emptyList()
+        val xml = LanguageEngine.createNewLocaleXml(baseEntries)
+        uiState = uiState.copy(
+            buffers = uiState.buffers + (newPath to xml),
+            files = (uiState.files + RepoFile(newPath, xml.length.toLong())).distinctBy { it.path }.sortedBy { it.path.lowercase() },
+            stagedChanges = uiState.stagedChanges + (newPath to StagedChange(newPath, "", xml, listOf(DiffLine(DiffType.ADDED, "Locale baru: $clean", 1)))),
+            selectedLocalePath = newPath,
+            statusMessage = "Bahasa '$clean' dibuat di $newPath."
+        )
+    }
+
+    fun saveStringResource(targetPath: String, key: String, value: String) {
+        val basePath = LanguageEngine.findStringResourcePaths(uiState.buffers.keys)
+            .firstOrNull { it.endsWith("values/strings.xml") }
+        if (basePath != null && targetPath != basePath) {
+            val baseEntry = LanguageEngine.parseStrings(uiState.buffers[basePath].orEmpty()).find { it.key == key }
+            if (baseEntry != null) {
+                val phErr = LanguageEngine.validatePlaceholders(baseEntry.value, value)
+                if (phErr != null) {
+                    uiState = uiState.copy(errorMessage = phErr)
+                    return
+                }
+            }
+        }
+        try {
+            val oldXml = uiState.buffers[targetPath].orEmpty()
+            val newXml = LanguageEngine.upsertStringEntry(oldXml, key, value)
+            uiState = uiState.copy(
+                buffers = uiState.buffers + (targetPath to newXml),
+                stagedChanges = uiState.stagedChanges + (targetPath to StagedChange(targetPath, oldXml, newXml, DiffUtils.computeCompactDiff(oldXml, newXml))),
+                statusMessage = "String '$key' disimpan ke ${targetPath.substringAfterLast("res/")}."
+            )
+        } catch (e: Exception) {
+            uiState = uiState.copy(errorMessage = e.message ?: "Gagal menyimpan string resource.")
         }
     }
 }

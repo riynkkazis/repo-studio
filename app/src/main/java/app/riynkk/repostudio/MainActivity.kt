@@ -45,8 +45,8 @@ import androidx.lifecycle.viewmodel.compose.viewModel
 import app.riynkk.repostudio.data.AppScreen
 import app.riynkk.repostudio.ui.components.FloatingBottomNav
 import app.riynkk.repostudio.ui.components.StatusToastBanner
-import app.riynkk.repostudio.ui.screens.AboutScreen
-import app.riynkk.repostudio.ui.screens.DeveloperScreen
+import app.riynkk.repostudio.ui.screens.MoreScreen
+import app.riynkk.repostudio.ui.screens.StudiosScreen
 import app.riynkk.repostudio.ui.screens.EditorScreen
 import app.riynkk.repostudio.ui.screens.GitScreen
 import app.riynkk.repostudio.ui.screens.HomeScreen
@@ -138,8 +138,8 @@ private fun RepoStudioRoot(vm: StudioViewModel = viewModel()) {
                             AppScreen.HOME -> "RepoStudio"
                             AppScreen.EDITOR -> state.activeFilePath?.substringAfterLast('/') ?: "Editor"
                             AppScreen.GIT -> "Git & Sync"
-                            AppScreen.ABOUT -> "About"
-                            AppScreen.DEVELOPER -> "Developer"
+                            AppScreen.STUDIOS -> "RepoStudio Hub"
+                            AppScreen.MORE -> "About & Developer"
                         },
                         fontSize = 16.sp,
                         fontWeight = FontWeight.ExtraBold,
@@ -223,18 +223,36 @@ private fun RepoStudioRoot(vm: StudioViewModel = viewModel()) {
                         onCommitPush = vm::commitAndPushToGitHub,
                         onToggleConfirmDelete = vm::toggleConfirmDeletePath,
                         onConfirmAllDeletes = vm::confirmAllDeletes,
+                        onConflictModeChange = vm::setConflictMode,
+                                    onOverwriteConfirmedChange = vm::setOverwriteConfirmed,
+                        onToggleSelectSyncPath = vm::toggleSelectedSyncPath,
                         onPushSyncPlan = vm::pushSyncPlanToGitHub,
                         onRefreshActions = vm::refreshActions,
                         onTriggerWorkflow = vm::triggerWorkflow
                     )
 
-                    AppScreen.ABOUT -> AboutScreen(
+                    AppScreen.STUDIOS -> StudiosScreen(
+                        state = state,
+                        onSelectTab = vm::selectStudioTab,
+                        onPreviewRebrand = vm::previewRebrand,
+                        onApplyRebrand = vm::applyRebrand,
+                        onRollbackRebrand = vm::rollbackLastRebrand,
+                        onReplaceAsset = { path ->
+                            pendingReplacePath = path
+                            replaceAssetLauncher.launch(arrayOf("*/*"))
+                        },
+                        onDeleteAsset = vm::deleteFile,
+                        onApplyPalette = vm::applyAppearancePalette,
+                        onSelectLocale = vm::selectLocalePath,
+                        onAddLocale = vm::addNewLocale,
+                        onSaveStringEntry = vm::saveStringResource
+                    )
+
+                    AppScreen.MORE -> MoreScreen(
                         hasSavedToken = state.hasSavedToken,
                         onReplaySplash = vm::replaySplash,
                         onClearToken = vm::clearSavedToken
                     )
-
-                    AppScreen.DEVELOPER -> DeveloperScreen()
                 }
             }
         }

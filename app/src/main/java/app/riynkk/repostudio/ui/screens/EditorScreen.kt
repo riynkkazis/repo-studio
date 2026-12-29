@@ -53,6 +53,7 @@ import androidx.compose.ui.text.font.FontFamily
 import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import app.riynkk.repostudio.data.SyntaxHighlighter
 import app.riynkk.repostudio.ui.components.GlassCard
 import app.riynkk.repostudio.ui.components.GradientActionButton
 import app.riynkk.repostudio.ui.theme.StudioColors
@@ -382,7 +383,7 @@ fun EditorScreen(
                     )
                     Spacer(Modifier.height(8.dp))
                     Text(
-                        text = content,
+                        text = SyntaxHighlighter.highlight(content, activeMeta?.language ?: "Text"),
                         fontSize = state.editorFontSizeSp.sp,
                         lineHeight = (state.editorFontSizeSp * 1.6f).sp,
                         fontFamily = if (activeMeta?.language == "Markdown") FontFamily.SansSerif else FontFamily.Monospace,

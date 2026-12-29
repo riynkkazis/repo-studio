@@ -3,9 +3,16 @@ package app.riynkk.repostudio.data
 enum class AppScreen(val label: String) {
     HOME("Home"),
     EDITOR("Editor"),
+    STUDIOS("Studio"),
     GIT("Git"),
-    ABOUT("About"),
-    DEVELOPER("Dev")
+    MORE("More")
+}
+
+enum class StudioTab(val label: String) {
+    IDENTITY("Identitas"),
+    ASSETS("Aset"),
+    APPEARANCE("Tampilan"),
+    LANGUAGE("Bahasa")
 }
 
 enum class ProjectSource {
@@ -105,7 +112,10 @@ data class SyncPlan(
     val entries: List<SyncEntry>,
     val remoteHeadSha: String,
     val hasRemoteConflict: Boolean,
-    val warningMessage: String? = null
+    val unchangedCount: Int = 0,
+    val warningMessage: String? = null,
+    val conflictingPaths: Set<String> = emptySet(),
+    val isTreeTruncated: Boolean = false
 ) {
     val added: List<SyncEntry> get() = entries.filter { it.type == SyncChangeType.ADDED }
     val modified: List<SyncEntry> get() = entries.filter { it.type == SyncChangeType.MODIFIED }
