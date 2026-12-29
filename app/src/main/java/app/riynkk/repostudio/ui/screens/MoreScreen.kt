@@ -29,10 +29,11 @@ import app.riynkk.repostudio.ui.theme.StudioColors
 fun MoreScreen(
     hasSavedToken: Boolean,
     onReplaySplash: () -> Unit,
-    onClearToken: () -> Unit
+    onClearToken: () -> Unit,
+    onSaveOAuthToken: (String) -> Unit = {}
 ) {
     var selected by remember { mutableIntStateOf(0) }
-    val tabs = listOf("About Aplikasi", "Developer")
+    val tabs = listOf("About", "Developer", "Bug & Log")
 
     Column(modifier = Modifier.fillMaxSize()) {
         Row(
@@ -66,14 +67,15 @@ fun MoreScreen(
             }
         }
 
-        if (selected == 0) {
-            AboutScreen(
+        when (selected) {
+            0 -> AboutScreen(
                 hasSavedToken = hasSavedToken,
                 onReplaySplash = onReplaySplash,
-                onClearToken = onClearToken
+                onClearToken = onClearToken,
+                onSaveOAuthToken = onSaveOAuthToken
             )
-        } else {
-            DeveloperScreen()
+            1 -> DeveloperScreen()
+            else -> BugReportScreen()
         }
     }
 }

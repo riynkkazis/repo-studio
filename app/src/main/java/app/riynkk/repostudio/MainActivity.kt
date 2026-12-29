@@ -49,6 +49,7 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import androidx.lifecycle.viewmodel.compose.viewModel
+import app.riynkk.repostudio.data.AppLogStore
 import app.riynkk.repostudio.data.AppScreen
 import app.riynkk.repostudio.ui.components.FloatingBottomNav
 import app.riynkk.repostudio.ui.components.StatusToastBanner
@@ -65,6 +66,7 @@ import app.riynkk.repostudio.viewmodel.StudioViewModel
 class MainActivity : ComponentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        AppLogStore.installCrashHandler(applicationContext)
         enableEdgeToEdge()
         setContent {
             RepoStudioTheme {
@@ -288,7 +290,8 @@ private fun RepoStudioRoot(vm: StudioViewModel = viewModel()) {
                     AppScreen.MORE -> MoreScreen(
                         hasSavedToken = state.hasSavedToken,
                         onReplaySplash = vm::replaySplash,
-                        onClearToken = vm::clearSavedToken
+                        onClearToken = vm::clearSavedToken,
+                        onSaveOAuthToken = vm::saveOAuthToken
                     )
                 }
             }

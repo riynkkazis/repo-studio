@@ -190,6 +190,17 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         uiState = uiState.copy(rememberToken = remember)
     }
 
+    fun saveOAuthToken(token: String) {
+        val clean = token.trim()
+        if (clean.isEmpty()) return
+        tokenStore.saveToken(clean, uiState.rememberToken)
+        uiState = uiState.copy(
+            tokenInput = clean,
+            hasSavedToken = true,
+            statusMessage = "Login GitHub berhasil! Akses disimpan terenkripsi."
+        )
+    }
+
     fun clearSavedToken() {
         tokenStore.clearToken()
         uiState = uiState.copy(
@@ -987,6 +998,12 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                     )
                 }
             } catch (e: Exception) {
+                app.riynkk.repostudio.data.AppLogStore.record(
+                    app.riynkk.repostudio.data.LogLevel.ERROR,
+                    "Asset",
+                    "Gagal memuat $path: ${e.message ?: "unknown"}",
+                    e
+                )
                 uiState = uiState.copy(
                     loadingAssetPaths = uiState.loadingAssetPaths - path,
                     failedAssetPaths = uiState.failedAssetPaths + (path to (e.message ?: "Gagal memuat aset"))

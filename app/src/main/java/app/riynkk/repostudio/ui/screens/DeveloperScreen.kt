@@ -79,8 +79,12 @@ fun DeveloperScreen() {
                     readTimeout = 8000
                     setRequestProperty("User-Agent", "RepoStudio-Android")
                 }
-                conn.inputStream.use { stream ->
-                    BitmapFactory.decodeStream(stream)
+                try {
+                    conn.inputStream.use { stream ->
+                        BitmapFactory.decodeStream(stream)
+                    }
+                } finally {
+                    conn.disconnect()
                 }
             } catch (_: Exception) {
                 null
@@ -167,7 +171,7 @@ fun DeveloperScreen() {
 
                     Spacer(Modifier.height(10.dp))
                     Text(
-                        text = "Teliti soal detail, rapi di struktur, dan nggak betah lihat hal yang setengah matang. Membangun aplikasi yang bekerja bersih tanpa drama.",
+                        text = "Pengembang RepoStudio — workspace mobile untuk mengelola repository GitHub, kode, dan proyek Android langsung dari ponsel.",
                         fontSize = 12.sp,
                         color = StudioColors.TextMuted,
                         lineHeight = 18.sp,

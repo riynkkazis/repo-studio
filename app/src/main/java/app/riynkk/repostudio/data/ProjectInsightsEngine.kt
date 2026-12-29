@@ -149,7 +149,10 @@ object ProjectInsightsEngine {
             if (path.substringAfterLast('.', "").lowercase() !in TEXT_EXTS) continue
             URL_REGEX.findAll(content).forEach { m ->
                 val cleaned = m.value.trimEnd('.', ',', ';', ':')
-                if (cleaned.length > 8) urls.add(cleaned)
+                val isXmlNs = cleaned.startsWith("http://schemas.android.com/") ||
+                    cleaned.startsWith("http://www.w3.org/") ||
+                    cleaned.startsWith("http://apache.org/xml/")
+                if (cleaned.length > 8 && !isXmlNs) urls.add(cleaned)
             }
         }
         return urls.sorted()

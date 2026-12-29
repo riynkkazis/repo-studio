@@ -89,6 +89,7 @@ fun AssetPreviewDialog(
     binaryBytes: ByteArray?,
     textContent: String?,
     references: List<String>,
+    projectBuffers: Map<String, String> = emptyMap(),
     isLoading: Boolean = false,
     errorMessage: String? = null,
     onRetry: (() -> Unit)? = null,
@@ -211,7 +212,10 @@ fun AssetPreviewDialog(
                         AssetKind.PNG, AssetKind.JPEG, AssetKind.WEBP -> RasterPreview(binaryBytes)
                         AssetKind.GIF -> GifPreview(binaryBytes)
                         AssetKind.VECTOR_XML -> {
-                            val vec = remember(textContent) { textContent?.let { AssetEngine.parseVectorPreview(it) } }
+                            val colorMap = remember(asset.path, projectBuffers) {
+                                AssetEngine.resolveColorMap(projectBuffers, preferNight = asset.path.contains("night"))
+                            }
+                            val vec = remember(textContent, colorMap) { textContent?.let { AssetEngine.parseVectorPreview(it, colorMap) } }
                             if (vec != null && vec.paths.isNotEmpty()) {
                                 VectorXmlCanvasPreview(vec)
                             } else {
@@ -219,8 +223,11 @@ fun AssetPreviewDialog(
                             }
                         }
                         AssetKind.ANIMATION_XML -> {
+                            val colorMap = remember(asset.path, projectBuffers) {
+                                AssetEngine.resolveColorMap(projectBuffers, preferNight = asset.path.contains("night"))
+                            }
                             val anim = remember(textContent) { textContent?.let { AssetEngine.parseAnimationPreview(it) } }
-                            val embeddedVec = remember(textContent) { textContent?.let { AssetEngine.parseVectorPreview(it) } }
+                            val embeddedVec = remember(textContent, colorMap) { textContent?.let { AssetEngine.parseVectorPreview(it, colorMap) } }
                             if (anim != null) {
                                 AnimationXmlLivePreview(anim, embeddedVec)
                             } else {
@@ -228,7 +235,10 @@ fun AssetPreviewDialog(
                             }
                         }
                         AssetKind.SPLASH_XML, AssetKind.SHAPE_XML, AssetKind.XML_DRAWABLE -> {
-                            val shape = remember(textContent) { textContent?.let { AssetEngine.parseShapePreview(it) } }
+                            val colorMap = remember(asset.path, projectBuffers) {
+                                AssetEngine.resolveColorMap(projectBuffers, preferNight = asset.path.contains("night"))
+                            }
+                            val shape = remember(textContent, colorMap) { textContent?.let { AssetEngine.parseShapePreview(it, colorMap) } }
                             if (shape != null) {
                                 ShapeOrSplashPreview(shape, isSplash = asset.kind == AssetKind.SPLASH_XML)
                             } else {
@@ -418,7 +428,7 @@ private fun GifPreview(bytes: ByteArray?) {
                     view.setImageDrawable(drawable)
                     if (drawable is AnimatedImageDrawable) drawable.start()
                 }.onFailure {
-                    val bmp = BitmapFactory.decodeByteArray(bytes, 0, bytes.size)
+                    val bmp = runCatching { BitmapFactory.decodeByteArray(bytes, 0, bytes.size) }.getOrNull()
                     view.setImageBitmap(bmp)
                 }
             }
@@ -452,7 +462,7 @@ private fun VectorXmlCanvasPreview(vec: VectorPreviewData, modifier: Modifier = 
                 for ((path, fill, strokePair) in parsedPaths) {
                     if (fill != null) drawPath(path = path, color = fill)
                     if (strokePair.first != null && strokePair.second > 0f) {
-                        drawPath(path = path, color = strokePair.first!!, style = Stroke(width = strokePair.second))
+                        strokePair.first?.let { sc -> drawPath(path = path, color = sc, style = Stroke(width = strokePair.second)) }
                     }
                     if (fill == null && strokePair.first == null) {
                         drawPath(path = path, color = StudioColors.Cyan)

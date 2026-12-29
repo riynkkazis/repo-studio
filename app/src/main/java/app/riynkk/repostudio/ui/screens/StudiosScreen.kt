@@ -429,6 +429,7 @@ private fun AssetsTab(
             binaryBytes = state.binaryEntries[asset.path],
             textContent = textContent,
             references = refs,
+            projectBuffers = state.buffers,
             isLoading = asset.path in state.loadingAssetPaths,
             errorMessage = state.failedAssetPaths[asset.path],
             onRetry = { onRequestAssetPreview(asset.path) },
@@ -693,7 +694,7 @@ private fun CategoriesTab(
         }
 
         if (selectedCat != null) {
-            val cat = selectedCat!!
+            val cat = selectedCat ?: return@LazyColumn
             item {
                 GlassCard {
                     Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {

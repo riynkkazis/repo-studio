@@ -210,7 +210,9 @@ class GitHubApi {
         val json = parseJsonObject(body, "isi file")
         val rawBase64 = json.optString("content", "").replace("\n", "").replace("\r", "")
         if (rawBase64.isNotBlank()) {
-            val decoded = Base64.decode(rawBase64, Base64.DEFAULT)
+            val decoded = runCatching { Base64.decode(rawBase64, Base64.DEFAULT) }.getOrElse {
+                throw IllegalStateException("Base64 isi file tidak valid ($path)")
+            }
             if (decoded.isNotEmpty()) return@withContext decoded
         }
         // Fallback for files > 1 MB or encoding="none" via Git Blobs API
@@ -220,7 +222,9 @@ class GitHubApi {
             val blobJson = parseJsonObject(blobBody, "blob file")
             val blobBase64 = blobJson.optString("content", "").replace("\n", "").replace("\r", "")
             if (blobBase64.isNotBlank()) {
-                val decoded = Base64.decode(blobBase64, Base64.DEFAULT)
+                val decoded = runCatching { Base64.decode(blobBase64, Base64.DEFAULT) }.getOrElse {
+                    throw IllegalStateException("Base64 blob file tidak valid ($path)")
+                }
                 if (decoded.isNotEmpty()) return@withContext decoded
             }
         }

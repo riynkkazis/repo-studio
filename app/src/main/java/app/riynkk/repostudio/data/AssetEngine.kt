@@ -141,7 +141,72 @@ object AssetEngine {
         }
     }
 
-    fun parseVectorPreview(xml: String): VectorPreviewData? {
+    fun resolveColorMap(textContents: Map<String, String>, preferNight: Boolean = false): Map<String, String> {
+        val result = mutableMapOf<String, String>()
+        val colorTag = Regex("""<color\s+name="([^"]+)"[^>]*>\s*([^<]+?)\s*</color>""")
+        val ordered = textContents.entries.sortedBy { (path, _) ->
+            val low = path.lowercase()
+            when {
+                preferNight && low.contains("values-night") -> 2
+                low.contains("values/colors") -> 1
+                else -> 0
+            }
+        }
+        for ((path, content) in ordered) {
+            val low = path.lowercase()
+            if (!low.endsWith(".xml") || (!low.contains("colors") && !low.contains("values"))) continue
+            colorTag.findAll(content).forEach { m ->
+                val name = m.groupValues[1].trim()
+                val value = m.groupValues[2].trim()
+                if (value.startsWith("#")) {
+                    result[name] = value
+                } else if (value.startsWith("@color/")) {
+                    val ref = value.removePrefix("@color/").trim()
+                    result[ref]?.let { result[name] = it }
+                }
+            }
+        }
+        return result
+    }
+
+    private fun resolveColorValue(raw: String?, colorMap: Map<String, String>): String? {
+        if (raw.isNullOrBlank()) return null
+        val trimmed = raw.trim()
+        if (trimmed.startsWith("#")) return trimmed
+        if (trimmed.startsWith("@color/")) {
+            val ref = trimmed.removePrefix("@color/").trim()
+            return colorMap[ref]
+        }
+        return null
+    }
+
+    private fun extractGradientColorFromAapt(el: Element, targetAttr: String, colorMap: Map<String, String>): String? {
+        val children = el.childNodes
+        for (i in 0 until children.length) {
+            val node = children.item(i) as? Element ?: continue
+            val local = node.localName ?: node.tagName.substringAfter(':')
+            if (local == "attr") {
+                val nameAttr = node.getAttribute("name")
+                if (nameAttr.endsWith(targetAttr)) {
+                    val gradNodes = node.getElementsByTagName("gradient")
+                    if (gradNodes.length > 0) {
+                        val grad = gradNodes.item(0) as? Element ?: continue
+                        val start = resolveColorValue(attr(grad, "startColor"), colorMap)
+                        if (start != null) return start
+                        val items = grad.getElementsByTagName("item")
+                        if (items.length > 0) {
+                            val firstItem = items.item(0) as? Element ?: continue
+                            val itemColor = resolveColorValue(attr(firstItem, "color"), colorMap)
+                            if (itemColor != null) return itemColor
+                        }
+                    }
+                }
+            }
+        }
+        return null
+    }
+
+    fun parseVectorPreview(xml: String, colorMap: Map<String, String> = emptyMap()): VectorPreviewData? {
         if (!xml.contains("<vector")) return null
         return try {
             val dbf = DocumentBuilderFactory.newInstance().apply {
@@ -149,7 +214,6 @@ object AssetEngine {
                 setFeature("http://apache.org/xml/features/disallow-doctype-decl", true)
             }
             val doc = dbf.newDocumentBuilder().parse(InputSource(StringReader(xml)))
-            // Support <vector> embedded inside <animated-vector> / <aapt:attr>
             val vectorNode = (doc.getElementsByTagName("vector").item(0) as? Element) ?: doc.documentElement
             val vw = attr(vectorNode, "viewportWidth")?.toFloatOrNull() ?: 24f
             val vh = attr(vectorNode, "viewportHeight")?.toFloatOrNull() ?: 24f
@@ -158,11 +222,15 @@ object AssetEngine {
             for (i in 0 until nodes.length) {
                 val el = nodes.item(i) as? Element ?: continue
                 val data = attr(el, "pathData") ?: continue
+                val fill = resolveColorValue(attr(el, "fillColor"), colorMap)
+                    ?: extractGradientColorFromAapt(el, "fillColor", colorMap)
+                val stroke = resolveColorValue(attr(el, "strokeColor"), colorMap)
+                    ?: extractGradientColorFromAapt(el, "strokeColor", colorMap)
                 paths.add(
                     VectorPathSpec(
                         pathData = data,
-                        fillColorHex = attr(el, "fillColor"),
-                        strokeColorHex = attr(el, "strokeColor"),
+                        fillColorHex = fill,
+                        strokeColorHex = stroke,
                         strokeWidth = attr(el, "strokeWidth")?.toFloatOrNull() ?: 0f
                     )
                 )
@@ -173,16 +241,28 @@ object AssetEngine {
         }
     }
 
-    fun parseShapePreview(xml: String): ShapePreviewData? {
-        if (!xml.contains("<shape") && !xml.contains("<layer-list") && !xml.contains("<solid") && !xml.contains("<gradient")) return null
-        val solid = Regex("""<solid[^>]*android:color="([^"]+)"""").find(xml)?.groupValues?.get(1)
-        val start = Regex("""<gradient[^>]*android:startColor="([^"]+)"""").find(xml)?.groupValues?.get(1)
-        val end = Regex("""<gradient[^>]*android:endColor="([^"]+)"""").find(xml)?.groupValues?.get(1)
-        val strokeColor = Regex("""<stroke[^>]*android:color="([^"]+)"""").find(xml)?.groupValues?.get(1)
+    fun parseShapePreview(xml: String, colorMap: Map<String, String> = emptyMap()): ShapePreviewData? {
+        val hasDrawable = xml.contains("<shape") || xml.contains("<layer-list") ||
+            xml.contains("<selector") || xml.contains("<ripple") ||
+            xml.contains("<inset") || xml.contains("<solid") || xml.contains("<gradient")
+        if (!hasDrawable) return null
+        val solidRaw = Regex("""<solid[^>]*android:color="([^"]+)"""").find(xml)?.groupValues?.get(1)
+            ?: Regex("""<ripple[^>]*android:color="([^"]+)"""").find(xml)?.groupValues?.get(1)
+        val startRaw = Regex("""<gradient[^>]*android:startColor="([^"]+)"""").find(xml)?.groupValues?.get(1)
+        val endRaw = Regex("""<gradient[^>]*android:endColor="([^"]+)"""").find(xml)?.groupValues?.get(1)
+        val strokeRaw = Regex("""<stroke[^>]*android:color="([^"]+)"""").find(xml)?.groupValues?.get(1)
         val strokeWidth = Regex("""<stroke[^>]*android:width="([0-9.]+)dp"""").find(xml)?.groupValues?.get(1)?.toFloatOrNull() ?: 0f
-        val radius = Regex("""<corners[^>]*android:radius="([0-9.]+)dp"""").find(xml)?.groupValues?.get(1)?.toFloatOrNull() ?: 12f
+        val radius = Regex("""<corners[^>]*android:radius="([0-9.]+)dp"""").find(xml)?.groupValues?.get(1)?.toFloatOrNull() ?: 16f
         val isOval = Regex("""android:shape="oval"""").containsMatchIn(xml)
-        return ShapePreviewData(solid, start, end, strokeColor, strokeWidth, radius, isOval)
+        return ShapePreviewData(
+            solidColorHex = resolveColorValue(solidRaw, colorMap) ?: solidRaw,
+            startColorHex = resolveColorValue(startRaw, colorMap) ?: startRaw,
+            endColorHex = resolveColorValue(endRaw, colorMap) ?: endRaw,
+            strokeColorHex = resolveColorValue(strokeRaw, colorMap) ?: strokeRaw,
+            strokeWidthDp = strokeWidth,
+            cornerRadiusDp = radius,
+            isOval = isOval
+        )
     }
 
     fun parseAnimationPreview(xml: String): AnimationPreviewData {
@@ -212,6 +292,7 @@ object AssetEngine {
                 val from = Regex("""android:valueFrom="([-0-9.]+)""").find(xml)?.groupValues?.get(1)?.toFloatOrNull()
                 val to = Regex("""android:valueTo="([-0-9.]+)""").find(xml)?.groupValues?.get(1)?.toFloatOrNull()
                 val type = when {
+                    prop.contains("trimPath", ignoreCase = true) -> "alpha"
                     prop.contains("rotat", ignoreCase = true) -> "rotate"
                     prop.contains("alpha", ignoreCase = true) -> "alpha"
                     prop.contains("translat", ignoreCase = true) -> "translate"
