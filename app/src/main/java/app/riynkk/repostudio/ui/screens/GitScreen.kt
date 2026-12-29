@@ -25,6 +25,9 @@ import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.CloudUpload
 import androidx.compose.material.icons.rounded.PlayArrow
 import androidx.compose.material.icons.rounded.Refresh
+import androidx.compose.material.icons.rounded.Warning
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CheckboxDefaults
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedTextField
@@ -54,6 +57,9 @@ fun GitScreen(
     onRemoveStaged: (String) -> Unit,
     onCommitMessageChange: (String) -> Unit,
     onCommitPush: () -> Unit,
+    onToggleConfirmDelete: (String) -> Unit,
+    onConfirmAllDeletes: (Boolean) -> Unit,
+    onPushSyncPlan: () -> Unit,
     onRefreshActions: () -> Unit,
     onTriggerWorkflow: (WorkflowInfo) -> Unit
 ) {
@@ -71,6 +77,95 @@ fun GitScreen(
         contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 104.dp),
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
+        // ZIP-to-GitHub Sync Plan (Blob SHA Comparison)
+        state.syncPlan?.let { plan ->
+            item {
+                GlassCard {
+                    Text(
+                        text = "Sinkronisasi ZIP -> GitHub (${state.owner}/${state.repoName})",
+                        fontSize = 14.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Spacer(Modifier.height(6.dp))
+                    Text(
+                        text = "+${plan.added.size} baru · ~${plan.modified.size} berubah · R${plan.renamed.size} rename · -${plan.deleted.size} hilang di ZIP",
+                        fontSize = 11.sp,
+                        fontFamily = FontFamily.Monospace,
+                        color = StudioColors.Cyan
+                    )
+
+                    if (!plan.warningMessage.isNullOrBlank()) {
+                        Spacer(Modifier.height(8.dp))
+                        Row(
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(Color(0x26FBBF24))
+                                .border(1.dp, StudioColors.Amber, RoundedCornerShape(10.dp))
+                                .padding(10.dp),
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Icon(Icons.Rounded.Warning, null, tint = StudioColors.Amber, modifier = Modifier.size(18.dp))
+                            Spacer(Modifier.width(8.dp))
+                            Text(plan.warningMessage, fontSize = 11.sp, color = StudioColors.TextPrimary)
+                        }
+                    }
+
+                    if (plan.deleted.isNotEmpty()) {
+                        Spacer(Modifier.height(10.dp))
+                        Row(
+                            modifier = Modifier.fillMaxWidth(),
+                            horizontalArrangement = Arrangement.SpaceBetween,
+                            verticalAlignment = Alignment.CenterVertically
+                        ) {
+                            Text("Konfirmasi Hapus Remote (${state.confirmedDeletePaths.size}/${plan.deleted.size})", fontSize = 12.sp, fontWeight = FontWeight.Bold, color = StudioColors.Rose)
+                            Text(
+                                text = if (state.confirmedDeletePaths.size == plan.deleted.size) "Batal semua" else "Pilih semua",
+                                fontSize = 11.sp,
+                                color = StudioColors.Cyan,
+                                modifier = Modifier.clickable {
+                                    onConfirmAllDeletes(state.confirmedDeletePaths.size != plan.deleted.size)
+                                }
+                            )
+                        }
+                        plan.deleted.forEach { del ->
+                            Row(
+                                verticalAlignment = Alignment.CenterVertically,
+                                modifier = Modifier
+                                    .fillMaxWidth()
+                                    .clickable { onToggleConfirmDelete(del.path) }
+                            ) {
+                                Checkbox(
+                                    checked = del.path in state.confirmedDeletePaths,
+                                    onCheckedChange = { onToggleConfirmDelete(del.path) },
+                                    colors = CheckboxDefaults.colors(checkedColor = StudioColors.Rose)
+                                )
+                                Text(del.path, fontSize = 11.sp, fontFamily = FontFamily.Monospace, color = StudioColors.TextMuted)
+                            }
+                        }
+                    }
+
+                    Spacer(Modifier.height(10.dp))
+                    OutlinedTextField(
+                        value = state.commitMessage,
+                        onValueChange = onCommitMessageChange,
+                        label = { Text("Pesan satu commit sinkronisasi", fontSize = 11.sp) },
+                        shape = RoundedCornerShape(12.dp),
+                        colors = fieldColors,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Spacer(Modifier.height(10.dp))
+                    GradientActionButton(
+                        text = if (state.isLoading) "Mengirim..." else "Kirim 1 Commit Sinkronisasi",
+                        icon = Icons.Rounded.CloudUpload,
+                        enabled = !state.isLoading,
+                        modifier = Modifier.fillMaxWidth(),
+                        onClick = onPushSyncPlan
+                    )
+                }
+            }
+        }
+
         // Branch Picker
         if (state.branches.isNotEmpty()) {
             item {
@@ -87,11 +182,7 @@ fun GitScreen(
                                 modifier = Modifier
                                     .clip(RoundedCornerShape(12.dp))
                                     .background(if (active) Color(0x3338BDF8) else StudioColors.SurfaceElevated)
-                                    .border(
-                                        1.dp,
-                                        if (active) StudioColors.Cyan else StudioColors.Border,
-                                        RoundedCornerShape(12.dp)
-                                    )
+                                    .border(1.dp, if (active) StudioColors.Cyan else StudioColors.Border, RoundedCornerShape(12.dp))
                                     .clickable { onSwitchBranch(branch) }
                                     .padding(horizontal = 12.dp, vertical = 7.dp)
                             ) {
@@ -146,15 +237,12 @@ fun GitScreen(
                 ) {
                     Column(modifier = Modifier.weight(1f)) {
                         Text(
-                            text = change.path.substringAfterLast('/'),
+                            text = "${change.path.substringAfterLast('/')}${if (change.isDeleted) " [HAPUS]" else if (change.isBinary) " [BINER]" else ""}",
                             fontSize = 13.sp,
-                            fontWeight = FontWeight.Bold
+                            fontWeight = FontWeight.Bold,
+                            color = if (change.isDeleted) StudioColors.Rose else StudioColors.TextPrimary
                         )
-                        Text(
-                            text = change.path,
-                            fontSize = 10.sp,
-                            color = StudioColors.TextDim
-                        )
+                        Text(change.path, fontSize = 10.sp, color = StudioColors.TextDim)
                     }
                     IconButton(onClick = { onRemoveStaged(change.path) }) {
                         Icon(Icons.Rounded.Close, "Hapus dari antrean", tint = StudioColors.Rose, modifier = Modifier.size(18.dp))
@@ -236,19 +324,8 @@ fun GitScreen(
                                     .padding(vertical = 3.dp),
                                 horizontalArrangement = Arrangement.SpaceBetween
                             ) {
-                                Text(
-                                    text = "${run.name} (${run.branch})",
-                                    fontSize = 11.sp,
-                                    color = StudioColors.TextPrimary,
-                                    modifier = Modifier.weight(1f)
-                                )
-                                Text(
-                                    text = run.conclusion ?: run.status,
-                                    fontSize = 11.sp,
-                                    fontFamily = FontFamily.Monospace,
-                                    fontWeight = FontWeight.Bold,
-                                    color = statusColor
-                                )
+                                Text("${run.name} (${run.branch})", fontSize = 11.sp, color = StudioColors.TextPrimary, modifier = Modifier.weight(1f))
+                                Text(run.conclusion ?: run.status, fontSize = 11.sp, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, color = statusColor)
                             }
                         }
                     }

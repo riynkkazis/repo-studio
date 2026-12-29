@@ -8,21 +8,35 @@ import androidx.compose.runtime.setValue
 import androidx.lifecycle.AndroidViewModel
 import androidx.lifecycle.viewModelScope
 import app.riynkk.repostudio.data.AppScreen
+import app.riynkk.repostudio.data.DiffLine
+import app.riynkk.repostudio.data.DiffType
 import app.riynkk.repostudio.data.DiffUtils
+import app.riynkk.repostudio.data.EditorHistory
+import app.riynkk.repostudio.data.FileFilter
+import app.riynkk.repostudio.data.GitBlobUtils
 import app.riynkk.repostudio.data.GitHubApi
+import app.riynkk.repostudio.data.GitHubRepoMeta
+import app.riynkk.repostudio.data.GitSyncEngine
 import app.riynkk.repostudio.data.ProjectSource
 import app.riynkk.repostudio.data.RepoFile
 import app.riynkk.repostudio.data.StagedChange
+import app.riynkk.repostudio.data.SyncChangeType
+import app.riynkk.repostudio.data.SyncPlan
 import app.riynkk.repostudio.data.TokenStore
 import app.riynkk.repostudio.data.WorkflowInfo
 import app.riynkk.repostudio.data.WorkflowRunInfo
+import app.riynkk.repostudio.data.ZipCore
 import app.riynkk.repostudio.data.ZipProjectManager
+import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
+import kotlinx.coroutines.withContext
+import java.io.ByteArrayOutputStream
 
 data class StudioUiState(
     val showSplash: Boolean = true,
     val currentScreen: AppScreen = AppScreen.HOME,
     val isLoading: Boolean = false,
+    val loadingLabel: String = "",
     val statusMessage: String? = null,
     val errorMessage: String? = null,
 
@@ -33,29 +47,39 @@ data class StudioUiState(
     val tokenInput: String = "",
     val rememberToken: Boolean = true,
     val hasSavedToken: Boolean = false,
+    val encryptionAvailable: Boolean = true,
+    val userRepos: List<GitHubRepoMeta> = emptyList(),
     val owner: String = "",
     val repoName: String = "",
     val activeBranch: String = "main",
+    val baseCommitSha: String? = null,
     val branches: List<String> = emptyList(),
     val projectLabel: String = "Belum ada proyek",
     val files: List<RepoFile> = emptyList(),
     val searchQuery: String = "",
+    val fileFilter: FileFilter = FileFilter.ALL,
+    val strippedRootPrefix: String? = null,
 
     // Editor
     val openTabs: List<String> = emptyList(),
     val activeFilePath: String? = null,
     val buffers: Map<String, String> = emptyMap(),
     val originals: Map<String, String> = emptyMap(),
+    val binaryEntries: Map<String, ByteArray> = emptyMap(),
+    val histories: Map<String, EditorHistory> = emptyMap(),
     val editorFontSizeSp: Int = 12,
     val wordWrap: Boolean = false,
     val showFindBar: Boolean = false,
     val findQuery: String = "",
     val replaceQuery: String = "",
     val useRegex: Boolean = false,
+    val showPreviewMode: Boolean = false,
 
-    // Git & Actions
+    // Git, Sync & Actions
     val stagedChanges: Map<String, StagedChange> = emptyMap(),
     val commitMessage: String = "feat: update files via RepoStudio Android",
+    val syncPlan: SyncPlan? = null,
+    val confirmedDeletePaths: Set<String> = emptySet(),
     val workflows: List<WorkflowInfo> = emptyList(),
     val workflowRuns: List<WorkflowRunInfo> = emptyList()
 ) {
@@ -68,12 +92,26 @@ data class StudioUiState(
             return buffers[path] != originals[path]
         }
 
+    val canUndo: Boolean
+        get() = activeFilePath?.let { histories[it]?.undoStack?.isNotEmpty() } == true
+
+    val canRedo: Boolean
+        get() = activeFilePath?.let { histories[it]?.redoStack?.isNotEmpty() } == true
+
     val filteredFiles: List<RepoFile>
         get() {
             val q = searchQuery.trim().lowercase()
-            if (q.isEmpty()) return files
-            return files.filter {
-                it.path.lowercase().contains(q) || it.language.lowercase().contains(q)
+            return files.filter { file ->
+                val matchesFilter = when (fileFilter) {
+                    FileFilter.ALL -> true
+                    FileFilter.TEXT -> !file.isBinary && !file.isFolderPlaceholder
+                    FileFilter.BINARY -> file.isBinary
+                    FileFilter.MODIFIED -> stagedChanges.containsKey(file.path) || (buffers.containsKey(file.path) && buffers[file.path] != originals[file.path])
+                }
+                val matchesQuery = q.isEmpty() ||
+                    file.path.lowercase().contains(q) ||
+                    file.language.lowercase().contains(q)
+                matchesFilter && matchesQuery
             }
         }
 }
@@ -83,12 +121,11 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     private val zipManager = ZipProjectManager(application.applicationContext)
     private val tokenStore = TokenStore(application.applicationContext)
 
-    private var zipBinaryCache: Map<String, ByteArray> = emptyMap()
-
     var uiState by mutableStateOf(
         StudioUiState(
             tokenInput = tokenStore.getToken(),
-            hasSavedToken = tokenStore.hasPersistedToken()
+            hasSavedToken = tokenStore.hasPersistedToken(),
+            encryptionAvailable = tokenStore.isEncryptionAvailable()
         )
     )
         private set
@@ -130,12 +167,58 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         uiState = uiState.copy(
             tokenInput = "",
             hasSavedToken = false,
+            userRepos = emptyList(),
             statusMessage = "Token GitHub dihapus dari penyimpanan terenkripsi."
         )
     }
 
     fun updateSearchQuery(q: String) {
         uiState = uiState.copy(searchQuery = q)
+    }
+
+    fun updateFileFilter(filter: FileFilter) {
+        uiState = uiState.copy(fileFilter = filter)
+    }
+
+    private fun resolveActiveToken(): String {
+        val typed = uiState.tokenInput.trim()
+        return if (typed.isNotBlank()) typed else tokenStore.getToken()
+    }
+
+    fun loadUserRepositories() {
+        val token = resolveActiveToken()
+        if (token.isBlank()) {
+            uiState = uiState.copy(errorMessage = "Masukkan token GitHub terlebih dahulu untuk memuat daftar repository.")
+            return
+        }
+        tokenStore.saveToken(token, uiState.rememberToken)
+        viewModelScope.launch {
+            uiState = uiState.copy(isLoading = true, loadingLabel = "Memuat daftar repository...", errorMessage = null)
+            try {
+                val repos = githubApi.listUserRepositories(token)
+                uiState = uiState.copy(
+                    isLoading = false,
+                    loadingLabel = "",
+                    userRepos = repos,
+                    hasSavedToken = tokenStore.hasPersistedToken(),
+                    statusMessage = "${repos.size} repository ditemukan."
+                )
+            } catch (e: Exception) {
+                uiState = uiState.copy(
+                    isLoading = false,
+                    loadingLabel = "",
+                    errorMessage = e.message ?: "Gagal memuat daftar repository."
+                )
+            }
+        }
+    }
+
+    fun selectUserRepository(meta: GitHubRepoMeta) {
+        uiState = uiState.copy(
+            repoUrlInput = "https://github.com/${meta.owner}/${meta.repo}",
+            branchInput = meta.defaultBranch
+        )
+        openGitHubRepository()
     }
 
     fun openGitHubRepository() {
@@ -145,13 +228,13 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
             return
         }
         val (owner, repo) = parsed
-        val token = uiState.tokenInput.trim()
+        val token = resolveActiveToken()
         if (token.isNotBlank()) {
             tokenStore.saveToken(token, uiState.rememberToken)
         }
 
         viewModelScope.launch {
-            uiState = uiState.copy(isLoading = true, errorMessage = null, statusMessage = null)
+            uiState = uiState.copy(isLoading = true, loadingLabel = "Membuka $owner/$repo...", errorMessage = null, statusMessage = null)
             try {
                 val meta = githubApi.getRepoMeta(owner, repo, token)
                 val targetBranch = uiState.branchInput.trim().ifBlank { meta.defaultBranch }
@@ -160,7 +243,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                 } catch (_: Exception) {
                     listOf(targetBranch)
                 }
-                val tree = githubApi.getTreeFiles(owner, repo, targetBranch, token)
+                val treeResult = githubApi.getTreeFiles(owner, repo, targetBranch, token)
                 val workflows = try {
                     githubApi.getWorkflows(owner, repo, token)
                 } catch (_: Exception) {
@@ -172,29 +255,36 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                     emptyList()
                 }
 
-                zipBinaryCache = emptyMap()
+                val truncNote = if (treeResult.truncated) " (peringatan: tree terlalu besar/terpotong)." else "."
                 uiState = uiState.copy(
                     isLoading = false,
+                    loadingLabel = "",
                     source = ProjectSource.GITHUB,
                     owner = owner,
                     repoName = repo,
                     activeBranch = targetBranch,
+                    baseCommitSha = treeResult.headCommitSha,
                     branches = if (branches.contains(targetBranch)) branches else listOf(targetBranch) + branches,
                     projectLabel = "$owner/$repo",
-                    files = tree,
+                    files = treeResult.files,
                     openTabs = emptyList(),
                     activeFilePath = null,
                     buffers = emptyMap(),
                     originals = emptyMap(),
+                    binaryEntries = emptyMap(),
+                    histories = emptyMap(),
                     stagedChanges = emptyMap(),
+                    syncPlan = null,
+                    confirmedDeletePaths = emptySet(),
                     workflows = workflows,
                     workflowRuns = runs,
                     hasSavedToken = tokenStore.hasPersistedToken(),
-                    statusMessage = "Repository $owner/$repo dibuka (${tree.size} file)."
+                    statusMessage = "Repository $owner/$repo dibuka (${treeResult.files.size} file)$truncNote"
                 )
             } catch (e: Exception) {
                 uiState = uiState.copy(
                     isLoading = false,
+                    loadingLabel = "",
                     errorMessage = e.message ?: "Gagal membuka repository GitHub."
                 )
             }
@@ -203,26 +293,33 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
 
     fun switchBranch(newBranch: String) {
         if (uiState.source != ProjectSource.GITHUB || newBranch == uiState.activeBranch) return
-        val token = tokenStore.getToken().ifBlank { uiState.tokenInput.trim() }
+        val token = resolveActiveToken()
         viewModelScope.launch {
-            uiState = uiState.copy(isLoading = true, errorMessage = null)
+            uiState = uiState.copy(isLoading = true, loadingLabel = "Pindah ke branch $newBranch...", errorMessage = null)
             try {
-                val tree = githubApi.getTreeFiles(uiState.owner, uiState.repoName, newBranch, token)
+                val treeResult = githubApi.getTreeFiles(uiState.owner, uiState.repoName, newBranch, token)
                 uiState = uiState.copy(
                     isLoading = false,
+                    loadingLabel = "",
                     activeBranch = newBranch,
                     branchInput = newBranch,
-                    files = tree,
+                    baseCommitSha = treeResult.headCommitSha,
+                    files = treeResult.files,
                     openTabs = emptyList(),
                     activeFilePath = null,
                     buffers = emptyMap(),
                     originals = emptyMap(),
+                    binaryEntries = emptyMap(),
+                    histories = emptyMap(),
                     stagedChanges = emptyMap(),
-                    statusMessage = "Berpindah ke branch $newBranch (${tree.size} file)."
+                    syncPlan = null,
+                    confirmedDeletePaths = emptySet(),
+                    statusMessage = "Berpindah ke branch $newBranch (${treeResult.files.size} file)."
                 )
             } catch (e: Exception) {
                 uiState = uiState.copy(
                     isLoading = false,
+                    loadingLabel = "",
                     errorMessage = e.message ?: "Gagal berpindah branch."
                 )
             }
@@ -231,32 +328,35 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
 
     fun importZip(uri: Uri) {
         viewModelScope.launch {
-            uiState = uiState.copy(isLoading = true, errorMessage = null)
+            uiState = uiState.copy(isLoading = true, loadingLabel = "Membaca & memvalidasi ZIP...", errorMessage = null)
             try {
                 val imported = zipManager.importZip(uri)
-                zipBinaryCache = imported.binaryEntries
                 val displayName = uri.lastPathSegment?.substringAfterLast('/') ?: "Proyek ZIP"
+                val warnNote = if (imported.warnings.isNotEmpty()) {
+                    " (${imported.warnings.size} peringatan: duplikat ditangani)."
+                } else ""
                 uiState = uiState.copy(
                     isLoading = false,
+                    loadingLabel = "",
                     source = ProjectSource.ZIP,
-                    owner = "",
-                    repoName = "",
-                    activeBranch = "lokal",
-                    branches = listOf("lokal"),
                     projectLabel = displayName,
                     files = imported.files,
                     openTabs = emptyList(),
                     activeFilePath = null,
                     buffers = imported.textContents,
                     originals = imported.textContents,
+                    binaryEntries = imported.binaryEntries,
+                    histories = emptyMap(),
                     stagedChanges = emptyMap(),
-                    workflows = emptyList(),
-                    workflowRuns = emptyList(),
-                    statusMessage = "Arsip ZIP dimuat (${imported.files.size} file)."
+                    syncPlan = null,
+                    confirmedDeletePaths = emptySet(),
+                    strippedRootPrefix = imported.strippedRootPrefix,
+                    statusMessage = "Arsip ZIP dimuat (${imported.files.size} file)$warnNote"
                 )
             } catch (e: Exception) {
                 uiState = uiState.copy(
                     isLoading = false,
+                    loadingLabel = "",
                     errorMessage = e.message ?: "Gagal membaca file ZIP."
                 )
             }
@@ -264,30 +364,193 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     }
 
     fun exportZip(targetUri: Uri) {
-        if (uiState.source != ProjectSource.ZIP && uiState.buffers.isEmpty()) {
+        if (uiState.buffers.isEmpty() && uiState.binaryEntries.isEmpty()) {
             uiState = uiState.copy(errorMessage = "Belum ada isi proyek untuk diekspor.")
             return
         }
         viewModelScope.launch {
-            uiState = uiState.copy(isLoading = true, errorMessage = null)
+            uiState = uiState.copy(isLoading = true, loadingLabel = "Mengekspor arsip ZIP...", errorMessage = null)
             try {
-                zipManager.exportZip(targetUri, uiState.buffers, zipBinaryCache)
+                zipManager.exportZip(
+                    targetUri = targetUri,
+                    textContents = uiState.buffers,
+                    binaryEntries = uiState.binaryEntries,
+                    rootPrefix = uiState.strippedRootPrefix
+                )
                 uiState = uiState.copy(
                     isLoading = false,
-                    statusMessage = "Arsip ZIP berhasil diekspor."
+                    loadingLabel = "",
+                    statusMessage = "Arsip ZIP berhasil diekspor (${uiState.buffers.size + uiState.binaryEntries.size} file)."
                 )
             } catch (e: Exception) {
                 uiState = uiState.copy(
                     isLoading = false,
+                    loadingLabel = "",
                     errorMessage = e.message ?: "Gagal mengekspor ZIP."
                 )
             }
         }
     }
 
+    fun compareZipWithRemote() {
+        if (uiState.buffers.isEmpty() && uiState.binaryEntries.isEmpty()) {
+            uiState = uiState.copy(errorMessage = "Impor file ZIP lokal terlebih dahulu sebelum membandingkan dengan GitHub.")
+            return
+        }
+        val parsed = githubApi.parseRepoUrl(uiState.repoUrlInput)
+        if (parsed == null) {
+            uiState = uiState.copy(errorMessage = "Isi URL atau owner/repo GitHub target terlebih dahulu.")
+            return
+        }
+        val (owner, repo) = parsed
+        val token = resolveActiveToken()
+        if (token.isNotBlank()) {
+            tokenStore.saveToken(token, uiState.rememberToken)
+        }
+
+        viewModelScope.launch {
+            uiState = uiState.copy(isLoading = true, loadingLabel = "Membandingkan Git Blob SHA dengan remote...", errorMessage = null)
+            try {
+                val meta = githubApi.getRepoMeta(owner, repo, token)
+                val branch = uiState.branchInput.trim().ifBlank { meta.defaultBranch }
+                val remoteTree = githubApi.getTreeFiles(owner, repo, branch, token)
+                val plan = GitSyncEngine.buildSyncPlan(
+                    localTextContents = uiState.buffers,
+                    localBinaryEntries = uiState.binaryEntries,
+                    remoteTree = remoteTree.files,
+                    baseCommitSha = uiState.baseCommitSha,
+                    remoteHeadSha = remoteTree.headCommitSha
+                )
+                uiState = uiState.copy(
+                    isLoading = false,
+                    loadingLabel = "",
+                    owner = owner,
+                    repoName = repo,
+                    activeBranch = branch,
+                    syncPlan = plan,
+                    confirmedDeletePaths = emptySet(),
+                    currentScreen = AppScreen.GIT,
+                    statusMessage = "Perbandingan selesai: +${plan.added.size} baru, ~${plan.modified.size} ubah, R${plan.renamed.size} rename, -${plan.deleted.size} hilang."
+                )
+            } catch (e: Exception) {
+                uiState = uiState.copy(
+                    isLoading = false,
+                    loadingLabel = "",
+                    errorMessage = e.message ?: "Gagal membandingkan ZIP dengan repository remote."
+                )
+            }
+        }
+    }
+
+    fun toggleConfirmDeletePath(path: String) {
+        val next = if (path in uiState.confirmedDeletePaths) {
+            uiState.confirmedDeletePaths - path
+        } else {
+            uiState.confirmedDeletePaths + path
+        }
+        uiState = uiState.copy(confirmedDeletePaths = next)
+    }
+
+    fun confirmAllDeletes(confirm: Boolean) {
+        val all = uiState.syncPlan?.deleted?.map { it.path }?.toSet().orEmpty()
+        uiState = uiState.copy(confirmedDeletePaths = if (confirm) all else emptySet())
+    }
+
+    fun pushSyncPlanToGitHub() {
+        val plan = uiState.syncPlan ?: return
+        val token = resolveActiveToken()
+        if (token.isBlank()) {
+            uiState = uiState.copy(errorMessage = "Masukkan token GitHub terlebih dahulu untuk mengirim sinkronisasi.")
+            return
+        }
+        val changes = mutableListOf<StagedChange>()
+        for (entry in plan.added + plan.modified) {
+            changes.add(
+                StagedChange(
+                    path = entry.path,
+                    oldContent = "",
+                    newContent = entry.textContent.orEmpty(),
+                    diffLines = emptyList(),
+                    isBinary = entry.isBinary,
+                    binaryBytes = entry.binaryBytes
+                )
+            )
+        }
+        for (entry in plan.renamed) {
+            if (!entry.previousPath.isNullOrBlank()) {
+                changes.add(
+                    StagedChange(
+                        path = entry.previousPath,
+                        oldContent = "",
+                        newContent = "",
+                        diffLines = emptyList(),
+                        isDeleted = true
+                    )
+                )
+            }
+            changes.add(
+                StagedChange(
+                    path = entry.path,
+                    oldContent = "",
+                    newContent = entry.textContent.orEmpty(),
+                    diffLines = emptyList(),
+                    isBinary = entry.isBinary,
+                    binaryBytes = entry.binaryBytes
+                )
+            )
+        }
+        for (entry in plan.deleted) {
+            if (entry.path in uiState.confirmedDeletePaths) {
+                changes.add(
+                    StagedChange(
+                        path = entry.path,
+                        oldContent = "",
+                        newContent = "",
+                        diffLines = emptyList(),
+                        isDeleted = true
+                    )
+                )
+            }
+        }
+        if (changes.isEmpty()) {
+            uiState = uiState.copy(errorMessage = "Tidak ada perubahan yang dipilih untuk dikirim.")
+            return
+        }
+
+        viewModelScope.launch {
+            uiState = uiState.copy(isLoading = true, loadingLabel = "Mengirim 1 commit sinkronisasi...", errorMessage = null)
+            try {
+                val sha = githubApi.commitMultipleFiles(
+                    owner = uiState.owner,
+                    repo = uiState.repoName,
+                    branch = uiState.activeBranch,
+                    message = uiState.commitMessage,
+                    changes = changes,
+                    token = token,
+                    expectedHeadSha = plan.remoteHeadSha
+                )
+                uiState = uiState.copy(
+                    isLoading = false,
+                    loadingLabel = "",
+                    baseCommitSha = sha,
+                    syncPlan = null,
+                    confirmedDeletePaths = emptySet(),
+                    statusMessage = "Sinkronisasi berhasil dikirim sebagai commit ${sha.take(7)} (${changes.size} operasi)."
+                )
+            } catch (e: Exception) {
+                uiState = uiState.copy(
+                    isLoading = false,
+                    loadingLabel = "",
+                    errorMessage = e.message ?: "Gagal mengirim sinkronisasi ke GitHub."
+                )
+            }
+        }
+    }
+
     fun openFile(file: RepoFile) {
+        if (file.isFolderPlaceholder) return
         if (file.isBinary) {
-            uiState = uiState.copy(errorMessage = "${file.name} adalah file biner (tidak bisa diedit sebagai teks).")
+            uiState = uiState.copy(errorMessage = "${file.name} adalah file biner (${file.size} byte). Gunakan tombol Ganti Aset untuk mengganti byte aslinya.")
             return
         }
         val alreadyLoaded = uiState.buffers.containsKey(file.path)
@@ -306,14 +569,26 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
             return
         }
 
-        val token = tokenStore.getToken().ifBlank { uiState.tokenInput.trim() }
+        val token = resolveActiveToken()
         viewModelScope.launch {
-            uiState = uiState.copy(isLoading = true, errorMessage = null)
+            uiState = uiState.copy(isLoading = true, loadingLabel = "Membuka ${file.name}...", errorMessage = null)
             try {
-                val content = githubApi.getFileContent(uiState.owner, uiState.repoName, uiState.activeBranch, file.path, token)
+                val bytes = githubApi.getFileContentBytes(uiState.owner, uiState.repoName, uiState.activeBranch, file.path, token)
+                if (GitBlobUtils.isBinaryContent(bytes)) {
+                    uiState = uiState.copy(
+                        isLoading = false,
+                        loadingLabel = "",
+                        binaryEntries = uiState.binaryEntries + (file.path to bytes),
+                        files = uiState.files.map { if (it.path == file.path) it.copy(isBinary = true) else it },
+                        errorMessage = "${file.name} terdeteksi sebagai file biner berdasarkan isi byte."
+                    )
+                    return@launch
+                }
+                val content = String(bytes, Charsets.UTF_8)
                 val tabs = if (file.path in uiState.openTabs) uiState.openTabs else uiState.openTabs + file.path
                 uiState = uiState.copy(
                     isLoading = false,
+                    loadingLabel = "",
                     openTabs = tabs,
                     activeFilePath = file.path,
                     buffers = uiState.buffers + (file.path to content),
@@ -323,8 +598,121 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
             } catch (e: Exception) {
                 uiState = uiState.copy(
                     isLoading = false,
+                    loadingLabel = "",
                     errorMessage = e.message ?: "Gagal mengambil isi ${file.name}."
                 )
+            }
+        }
+    }
+
+    fun createNewFile(rawPath: String) {
+        val safePath = try {
+            ZipCore.sanitizeEntryPath(rawPath)
+        } catch (e: Exception) {
+            uiState = uiState.copy(errorMessage = e.message ?: "Path file tidak valid.")
+            return
+        }
+        if (uiState.files.any { it.path == safePath }) {
+            uiState = uiState.copy(errorMessage = "File '$safePath' sudah ada.")
+            return
+        }
+        val newFile = RepoFile(path = safePath, size = 0L, isBinary = false)
+        val change = StagedChange(
+            path = safePath,
+            oldContent = "",
+            newContent = "",
+            diffLines = listOf(DiffLine(DiffType.ADDED, "(file baru)", 1))
+        )
+        uiState = uiState.copy(
+            files = (uiState.files + newFile).sortedBy { it.path.lowercase() },
+            buffers = uiState.buffers + (safePath to ""),
+            originals = uiState.originals + (safePath to ""),
+            openTabs = uiState.openTabs + safePath,
+            activeFilePath = safePath,
+            stagedChanges = uiState.stagedChanges + (safePath to change),
+            currentScreen = AppScreen.EDITOR,
+            statusMessage = "File '$safePath' dibuat."
+        )
+    }
+
+    fun createNewFolder(rawFolder: String) {
+        val clean = try {
+            ZipCore.sanitizeEntryPath("$rawFolder/.gitkeep")
+        } catch (e: Exception) {
+            uiState = uiState.copy(errorMessage = e.message ?: "Nama folder tidak valid.")
+            return
+        }
+        if (uiState.files.any { it.path == clean }) {
+            uiState = uiState.copy(errorMessage = "Folder '$rawFolder' sudah ada.")
+            return
+        }
+        val file = RepoFile(path = clean, size = 0L, isBinary = false)
+        val change = StagedChange(
+            path = clean,
+            oldContent = "",
+            newContent = "",
+            diffLines = listOf(DiffLine(DiffType.ADDED, "(folder baru)", 1))
+        )
+        uiState = uiState.copy(
+            files = (uiState.files + file).sortedBy { it.path.lowercase() },
+            buffers = uiState.buffers + (clean to ""),
+            originals = uiState.originals + (clean to ""),
+            stagedChanges = uiState.stagedChanges + (clean to change),
+            statusMessage = "Folder '$rawFolder' dibuat (dengan .gitkeep)."
+        )
+    }
+
+    fun deleteFile(path: String) {
+        val change = StagedChange(
+            path = path,
+            oldContent = uiState.originals[path].orEmpty(),
+            newContent = "",
+            diffLines = listOf(DiffLine(DiffType.REMOVED, "(file dihapus)", 1)),
+            isDeleted = true
+        )
+        val nextTabs = uiState.openTabs.filterNot { it == path }
+        uiState = uiState.copy(
+            files = uiState.files.filterNot { it.path == path },
+            buffers = uiState.buffers - path,
+            binaryEntries = uiState.binaryEntries - path,
+            openTabs = nextTabs,
+            activeFilePath = if (uiState.activeFilePath == path) nextTabs.lastOrNull() else uiState.activeFilePath,
+            stagedChanges = uiState.stagedChanges + (path to change),
+            statusMessage = "'${path.substringAfterLast('/')}' dihapus dan ditandai pada antrean commit."
+        )
+    }
+
+    fun replaceAsset(path: String, uri: Uri) {
+        viewModelScope.launch {
+            try {
+                val bytes = withContext(Dispatchers.IO) {
+                    getApplication<Application>().contentResolver.openInputStream(uri)?.use { input ->
+                        val out = ByteArrayOutputStream()
+                        input.copyTo(out)
+                        out.toByteArray()
+                    } ?: throw IllegalStateException("Tidak dapat membaca file aset.")
+                }
+                val isBin = GitBlobUtils.isBinaryContent(bytes)
+                val sha = GitBlobUtils.computeBlobSha(bytes)
+                val change = StagedChange(
+                    path = path,
+                    oldContent = "",
+                    newContent = if (isBin) "" else String(bytes, Charsets.UTF_8),
+                    diffLines = listOf(DiffLine(DiffType.ADDED, "Aset diganti (${bytes.size} byte, sha ${sha.take(7)})", 1)),
+                    isBinary = isBin,
+                    binaryBytes = if (isBin) bytes else null
+                )
+                uiState = uiState.copy(
+                    binaryEntries = if (isBin) uiState.binaryEntries + (path to bytes) else uiState.binaryEntries - path,
+                    buffers = if (!isBin) uiState.buffers + (path to String(bytes, Charsets.UTF_8)) else uiState.buffers - path,
+                    files = uiState.files.map {
+                        if (it.path == path) it.copy(size = bytes.size.toLong(), isBinary = isBin, blobSha = sha) else it
+                    },
+                    stagedChanges = uiState.stagedChanges + (path to change),
+                    statusMessage = "Aset '${path.substringAfterLast('/')}' berhasil diganti (${bytes.size} byte)."
+                )
+            } catch (e: Exception) {
+                uiState = uiState.copy(errorMessage = e.message ?: "Gagal mengganti aset.")
             }
         }
     }
@@ -341,13 +729,53 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
 
     fun updateActiveBuffer(newContent: String) {
         val path = uiState.activeFilePath ?: return
-        uiState = uiState.copy(buffers = uiState.buffers + (path to newContent))
+        val prevContent = uiState.buffers[path].orEmpty()
+        if (newContent == prevContent) return
+        val prevHistory = uiState.histories[path] ?: EditorHistory()
+        val nextUndo = (prevHistory.undoStack + prevContent).takeLast(50)
+        uiState = uiState.copy(
+            buffers = uiState.buffers + (path to newContent),
+            histories = uiState.histories + (path to EditorHistory(undoStack = nextUndo, redoStack = emptyList()))
+        )
+    }
+
+    fun undoActiveBuffer() {
+        val path = uiState.activeFilePath ?: return
+        val history = uiState.histories[path] ?: return
+        if (history.undoStack.isEmpty()) return
+        val current = uiState.buffers[path].orEmpty()
+        val restored = history.undoStack.last()
+        uiState = uiState.copy(
+            buffers = uiState.buffers + (path to restored),
+            histories = uiState.histories + (
+                path to EditorHistory(
+                    undoStack = history.undoStack.dropLast(1),
+                    redoStack = (history.redoStack + current).takeLast(50)
+                )
+                )
+        )
+    }
+
+    fun redoActiveBuffer() {
+        val path = uiState.activeFilePath ?: return
+        val history = uiState.histories[path] ?: return
+        if (history.redoStack.isEmpty()) return
+        val current = uiState.buffers[path].orEmpty()
+        val next = history.redoStack.last()
+        uiState = uiState.copy(
+            buffers = uiState.buffers + (path to next),
+            histories = uiState.histories + (
+                path to EditorHistory(
+                    undoStack = (history.undoStack + current).takeLast(50),
+                    redoStack = history.redoStack.dropLast(1)
+                )
+                )
+        )
     }
 
     fun insertSymbol(symbol: String) {
         val path = uiState.activeFilePath ?: return
-        val current = uiState.buffers[path].orEmpty()
-        uiState = uiState.copy(buffers = uiState.buffers + (path to (current + symbol)))
+        updateActiveBuffer(uiState.buffers[path].orEmpty() + symbol)
     }
 
     fun discardActiveChanges() {
@@ -355,6 +783,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         val original = uiState.originals[path] ?: return
         uiState = uiState.copy(
             buffers = uiState.buffers + (path to original),
+            histories = uiState.histories - path,
             stagedChanges = uiState.stagedChanges - path,
             statusMessage = "Perubahan pada ${path.substringAfterLast('/')} dibatalkan."
         )
@@ -382,6 +811,10 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
 
     fun toggleFindBar() {
         uiState = uiState.copy(showFindBar = !uiState.showFindBar)
+    }
+
+    fun togglePreviewMode() {
+        uiState = uiState.copy(showPreviewMode = !uiState.showPreviewMode)
     }
 
     fun updateFindQuery(q: String) {
@@ -422,10 +855,8 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
             if (updated == current) {
                 uiState = uiState.copy(statusMessage = "Tidak ada teks yang cocok.")
             } else {
-                uiState = uiState.copy(
-                    buffers = uiState.buffers + (path to updated),
-                    statusMessage = "Teks berhasil diganti."
-                )
+                updateActiveBuffer(updated)
+                uiState = uiState.copy(statusMessage = "Teks berhasil diganti.")
             }
         } catch (e: Exception) {
             uiState = uiState.copy(errorMessage = "Regex tidak valid: ${e.message}")
@@ -438,7 +869,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
 
     fun commitAndPushToGitHub() {
         if (uiState.source != ProjectSource.GITHUB) {
-            uiState = uiState.copy(errorMessage = "Commit Git hanya tersedia untuk proyek GitHub. Untuk ZIP, gunakan Ekspor ZIP.")
+            uiState = uiState.copy(errorMessage = "Untuk ZIP lokal, gunakan tombol 'Bandingkan dengan GitHub' atau 'Ekspor ZIP'.")
             return
         }
         val changes = uiState.stagedChanges.values.toList()
@@ -446,14 +877,14 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
             uiState = uiState.copy(errorMessage = "Antrean commit masih kosong. Simpan perubahan di Editor dulu.")
             return
         }
-        val token = tokenStore.getToken().ifBlank { uiState.tokenInput.trim() }
+        val token = resolveActiveToken()
         if (token.isBlank()) {
             uiState = uiState.copy(errorMessage = "Masukkan Personal Access Token GitHub di tab Home dulu.")
             return
         }
 
         viewModelScope.launch {
-            uiState = uiState.copy(isLoading = true, errorMessage = null)
+            uiState = uiState.copy(isLoading = true, loadingLabel = "Mengirim ${changes.size} perubahan...", errorMessage = null)
             try {
                 val sha = githubApi.commitMultipleFiles(
                     owner = uiState.owner,
@@ -461,22 +892,27 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                     branch = uiState.activeBranch,
                     message = uiState.commitMessage,
                     changes = changes,
-                    token = token
+                    token = token,
+                    expectedHeadSha = uiState.baseCommitSha
                 )
                 val updatedOriginals = uiState.originals.toMutableMap()
                 for (c in changes) {
-                    updatedOriginals[c.path] = c.newContent
+                    if (c.isDeleted) updatedOriginals.remove(c.path)
+                    else if (!c.isBinary) updatedOriginals[c.path] = c.newContent
                 }
                 uiState = uiState.copy(
                     isLoading = false,
+                    loadingLabel = "",
+                    baseCommitSha = sha,
                     originals = updatedOriginals,
                     stagedChanges = emptyMap(),
-                    statusMessage = "Commit $sha berhasil dikirim ke branch ${uiState.activeBranch}."
+                    statusMessage = "Commit ${sha.take(7)} berhasil dikirim ke branch ${uiState.activeBranch}."
                 )
                 refreshActions()
             } catch (e: Exception) {
                 uiState = uiState.copy(
                     isLoading = false,
+                    loadingLabel = "",
                     errorMessage = e.message ?: "Gagal mengirim commit ke GitHub."
                 )
             }
@@ -485,7 +921,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
 
     fun refreshActions() {
         if (uiState.source != ProjectSource.GITHUB) return
-        val token = tokenStore.getToken().ifBlank { uiState.tokenInput.trim() }
+        val token = resolveActiveToken()
         viewModelScope.launch {
             try {
                 val workflows = githubApi.getWorkflows(uiState.owner, uiState.repoName, token)
@@ -499,23 +935,25 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
 
     fun triggerWorkflow(workflow: WorkflowInfo) {
         if (uiState.source != ProjectSource.GITHUB) return
-        val token = tokenStore.getToken().ifBlank { uiState.tokenInput.trim() }
+        val token = resolveActiveToken()
         if (token.isBlank()) {
             uiState = uiState.copy(errorMessage = "Token GitHub diperlukan untuk memicu Actions.")
             return
         }
         viewModelScope.launch {
-            uiState = uiState.copy(isLoading = true, errorMessage = null)
+            uiState = uiState.copy(isLoading = true, loadingLabel = "Memicu ${workflow.name}...", errorMessage = null)
             try {
                 githubApi.triggerWorkflow(uiState.owner, uiState.repoName, workflow.id, uiState.activeBranch, token)
                 uiState = uiState.copy(
                     isLoading = false,
+                    loadingLabel = "",
                     statusMessage = "Workflow '${workflow.name}' dijalankan di ${uiState.activeBranch}."
                 )
                 refreshActions()
             } catch (e: Exception) {
                 uiState = uiState.copy(
                     isLoading = false,
+                    loadingLabel = "",
                     errorMessage = e.message ?: "Gagal memicu workflow."
                 )
             }

@@ -30,6 +30,10 @@ import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -71,6 +75,7 @@ class MainActivity : ComponentActivity() {
 @Composable
 private fun RepoStudioRoot(vm: StudioViewModel = viewModel()) {
     val state = vm.uiState
+    var pendingReplacePath by remember { mutableStateOf<String?>(null) }
 
     val openZipLauncher = rememberLauncherForActivityResult(
         contract = ActivityResultContracts.OpenDocument()
@@ -82,6 +87,16 @@ private fun RepoStudioRoot(vm: StudioViewModel = viewModel()) {
         contract = ActivityResultContracts.CreateDocument("application/zip")
     ) { uri ->
         if (uri != null) vm.exportZip(uri)
+    }
+
+    val replaceAssetLauncher = rememberLauncherForActivityResult(
+        contract = ActivityResultContracts.OpenDocument()
+    ) { uri ->
+        val path = pendingReplacePath
+        pendingReplacePath = null
+        if (uri != null && path != null) {
+            vm.replaceAsset(path, uri)
+        }
     }
 
     if (state.showSplash) {
@@ -96,7 +111,6 @@ private fun RepoStudioRoot(vm: StudioViewModel = viewModel()) {
             .safeDrawingPadding()
     ) {
         Column(modifier = Modifier.fillMaxSize()) {
-            // Top Bar
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -123,7 +137,7 @@ private fun RepoStudioRoot(vm: StudioViewModel = viewModel()) {
                         text = when (state.currentScreen) {
                             AppScreen.HOME -> "RepoStudio"
                             AppScreen.EDITOR -> state.activeFilePath?.substringAfterLast('/') ?: "Editor"
-                            AppScreen.GIT -> "Git & Actions"
+                            AppScreen.GIT -> "Git & Sync"
                             AppScreen.ABOUT -> "About"
                             AppScreen.DEVELOPER -> "Developer"
                         },
@@ -161,10 +175,21 @@ private fun RepoStudioRoot(vm: StudioViewModel = viewModel()) {
                         onBranchChange = vm::updateBranchInput,
                         onTokenChange = vm::updateTokenInput,
                         onRememberTokenChange = vm::toggleRememberToken,
+                        onLoadUserRepos = vm::loadUserRepositories,
+                        onSelectUserRepo = vm::selectUserRepository,
                         onOpenGitHub = vm::openGitHubRepository,
                         onImportZip = { openZipLauncher.launch(arrayOf("application/zip", "application/octet-stream")) },
                         onExportZip = { createZipLauncher.launch("repostudio-export.zip") },
+                        onCompareZipWithRemote = vm::compareZipWithRemote,
                         onSearchChange = vm::updateSearchQuery,
+                        onFilterChange = vm::updateFileFilter,
+                        onCreateFile = vm::createNewFile,
+                        onCreateFolder = vm::createNewFolder,
+                        onDeleteFile = vm::deleteFile,
+                        onReplaceAsset = { path ->
+                            pendingReplacePath = path
+                            replaceAssetLauncher.launch(arrayOf("*/*"))
+                        },
                         onOpenFile = vm::openFile
                     )
 
@@ -174,8 +199,12 @@ private fun RepoStudioRoot(vm: StudioViewModel = viewModel()) {
                         onCloseTab = vm::closeEditorTab,
                         onContentChange = vm::updateActiveBuffer,
                         onInsertSymbol = vm::insertSymbol,
+                        onUndo = vm::undoActiveBuffer,
+                        onRedo = vm::redoActiveBuffer,
+                        onTogglePreview = vm::togglePreviewMode,
                         onStageFile = vm::stageActiveFile,
                         onDiscardFile = vm::discardActiveChanges,
+                        onDeleteActiveFile = vm::deleteFile,
                         onToggleFind = vm::toggleFindBar,
                         onFindQueryChange = vm::updateFindQuery,
                         onReplaceQueryChange = vm::updateReplaceQuery,
@@ -192,6 +221,9 @@ private fun RepoStudioRoot(vm: StudioViewModel = viewModel()) {
                         onRemoveStaged = vm::removeStagedChange,
                         onCommitMessageChange = vm::updateCommitMessage,
                         onCommitPush = vm::commitAndPushToGitHub,
+                        onToggleConfirmDelete = vm::toggleConfirmDeletePath,
+                        onConfirmAllDeletes = vm::confirmAllDeletes,
+                        onPushSyncPlan = vm::pushSyncPlanToGitHub,
                         onRefreshActions = vm::refreshActions,
                         onTriggerWorkflow = vm::triggerWorkflow
                     )
@@ -209,7 +241,7 @@ private fun RepoStudioRoot(vm: StudioViewModel = viewModel()) {
 
         FloatingBottomNav(
             currentScreen = state.currentScreen,
-            stagedCount = state.stagedChanges.size,
+            stagedCount = state.stagedChanges.size + (state.syncPlan?.entries?.size ?: 0),
             onSelect = vm::navigate,
             modifier = Modifier.align(Alignment.BottomCenter)
         )

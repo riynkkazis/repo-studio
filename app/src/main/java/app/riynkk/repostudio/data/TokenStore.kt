@@ -12,7 +12,7 @@ class TokenStore(context: Context) {
             .build()
         EncryptedSharedPreferences.create(
             context,
-            "repostudio_secure_prefs",
+            PREFS_NAME,
             masterKey,
             EncryptedSharedPreferences.PrefKeyEncryptionScheme.AES256_SIV,
             EncryptedSharedPreferences.PrefValueEncryptionScheme.AES256_GCM
@@ -21,12 +21,16 @@ class TokenStore(context: Context) {
         null
     }
 
+    @Volatile
     private var memoryToken: String = ""
 
+    fun isEncryptionAvailable(): Boolean = prefs != null
+
     fun saveToken(token: String, persist: Boolean) {
-        memoryToken = token.trim()
-        if (persist) {
-            prefs?.edit()?.putString(KEY_GH_TOKEN, memoryToken)?.apply()
+        val clean = token.trim()
+        memoryToken = clean
+        if (persist && prefs != null) {
+            prefs.edit().putString(KEY_GH_TOKEN, clean).apply()
         } else {
             prefs?.edit()?.remove(KEY_GH_TOKEN)?.apply()
         }
@@ -34,21 +38,33 @@ class TokenStore(context: Context) {
 
     fun getToken(): String {
         if (memoryToken.isNotBlank()) return memoryToken
-        val saved = prefs?.getString(KEY_GH_TOKEN, "").orEmpty()
+        val saved = try {
+            prefs?.getString(KEY_GH_TOKEN, "").orEmpty()
+        } catch (_: Exception) {
+            ""
+        }
         if (saved.isNotBlank()) memoryToken = saved
         return memoryToken
     }
 
     fun hasPersistedToken(): Boolean {
-        return !prefs?.getString(KEY_GH_TOKEN, "").isNullOrBlank()
+        return try {
+            !prefs?.getString(KEY_GH_TOKEN, "").isNullOrBlank()
+        } catch (_: Exception) {
+            false
+        }
     }
 
     fun clearToken() {
         memoryToken = ""
-        prefs?.edit()?.remove(KEY_GH_TOKEN)?.apply()
+        try {
+            prefs?.edit()?.remove(KEY_GH_TOKEN)?.apply()
+        } catch (_: Exception) {
+        }
     }
 
     companion object {
+        private const val PREFS_NAME = "repostudio_secure_prefs"
         private const val KEY_GH_TOKEN = "github_pat"
     }
 }

@@ -21,18 +21,28 @@ import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.foundation.text.BasicTextField
 import androidx.compose.foundation.verticalScroll
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.automirrored.rounded.Redo
+import androidx.compose.material.icons.automirrored.rounded.Undo
 import androidx.compose.material.icons.rounded.Check
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.Code
+import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Restore
 import androidx.compose.material.icons.rounded.Search
+import androidx.compose.material.icons.rounded.Visibility
 import androidx.compose.material.icons.rounded.WrapText
+import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.OutlinedTextField
 import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
+import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.getValue
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
+import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.draw.clip
@@ -55,8 +65,12 @@ fun EditorScreen(
     onCloseTab: (String) -> Unit,
     onContentChange: (String) -> Unit,
     onInsertSymbol: (String) -> Unit,
+    onUndo: () -> Unit,
+    onRedo: () -> Unit,
+    onTogglePreview: () -> Unit,
     onStageFile: () -> Unit,
     onDiscardFile: () -> Unit,
+    onDeleteActiveFile: (String) -> Unit,
     onToggleFind: () -> Unit,
     onFindQueryChange: (String) -> Unit,
     onReplaceQueryChange: (String) -> Unit,
@@ -66,6 +80,8 @@ fun EditorScreen(
     onChangeFontSize: (Int) -> Unit,
     onGoHome: () -> Unit
 ) {
+    var confirmDelete by remember { mutableStateOf(false) }
+
     val activePath = state.activeFilePath
     if (activePath == null) {
         Box(
@@ -84,7 +100,7 @@ fun EditorScreen(
                     Text("Belum ada file terbuka", fontWeight = FontWeight.Bold, fontSize = 16.sp)
                     Spacer(Modifier.height(4.dp))
                     Text(
-                        "Pilih file teks dari tab Home untuk mulai mengedit dengan editor lengkap.",
+                        "Pilih file teks dari tab Home untuk mulai mengedit dengan Undo/Redo, Find & Replace regex, dan Preview.",
                         fontSize = 12.sp,
                         color = StudioColors.TextMuted
                     )
@@ -94,6 +110,24 @@ fun EditorScreen(
             }
         }
         return
+    }
+
+    if (confirmDelete) {
+        AlertDialog(
+            onDismissRequest = { confirmDelete = false },
+            containerColor = StudioColors.Surface,
+            title = { Text("Hapus File?", color = StudioColors.TextPrimary) },
+            text = { Text("Hapus '$activePath' dari proyek?", color = StudioColors.TextMuted, fontSize = 13.sp) },
+            confirmButton = {
+                TextButton(onClick = {
+                    confirmDelete = false
+                    onDeleteActiveFile(activePath)
+                }) { Text("Hapus", color = StudioColors.Rose) }
+            },
+            dismissButton = {
+                TextButton(onClick = { confirmDelete = false }) { Text("Batal", color = StudioColors.TextMuted) }
+            }
+        )
     }
 
     val content = state.activeFileContent
@@ -158,7 +192,7 @@ fun EditorScreen(
             }
         }
 
-        // Toolbar
+        // Toolbar (Scrollable so it fits small screens cleanly)
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -169,22 +203,26 @@ fun EditorScreen(
             verticalAlignment = Alignment.CenterVertically,
             horizontalArrangement = Arrangement.SpaceBetween
         ) {
-            Row(verticalAlignment = Alignment.CenterVertically) {
-                IconButton(onClick = onToggleFind, modifier = Modifier.size(34.dp)) {
-                    Icon(
-                        Icons.Rounded.Search,
-                        contentDescription = "Find & Replace",
-                        tint = if (state.showFindBar) StudioColors.Cyan else StudioColors.TextMuted,
-                        modifier = Modifier.size(18.dp)
-                    )
+            Row(
+                verticalAlignment = Alignment.CenterVertically,
+                modifier = Modifier
+                    .weight(1f)
+                    .horizontalScroll(rememberScrollState())
+            ) {
+                IconButton(onClick = onUndo, enabled = state.canUndo, modifier = Modifier.size(32.dp)) {
+                    Icon(Icons.AutoMirrored.Rounded.Undo, "Undo", tint = if (state.canUndo) StudioColors.Cyan else StudioColors.TextDim, modifier = Modifier.size(17.dp))
                 }
-                IconButton(onClick = onToggleWordWrap, modifier = Modifier.size(34.dp)) {
-                    Icon(
-                        Icons.Rounded.WrapText,
-                        contentDescription = "Word Wrap",
-                        tint = if (state.wordWrap) StudioColors.Cyan else StudioColors.TextMuted,
-                        modifier = Modifier.size(18.dp)
-                    )
+                IconButton(onClick = onRedo, enabled = state.canRedo, modifier = Modifier.size(32.dp)) {
+                    Icon(Icons.AutoMirrored.Rounded.Redo, "Redo", tint = if (state.canRedo) StudioColors.Cyan else StudioColors.TextDim, modifier = Modifier.size(17.dp))
+                }
+                IconButton(onClick = onToggleFind, modifier = Modifier.size(32.dp)) {
+                    Icon(Icons.Rounded.Search, "Find & Replace", tint = if (state.showFindBar) StudioColors.Cyan else StudioColors.TextMuted, modifier = Modifier.size(17.dp))
+                }
+                IconButton(onClick = onTogglePreview, modifier = Modifier.size(32.dp)) {
+                    Icon(Icons.Rounded.Visibility, "Preview", tint = if (state.showPreviewMode) StudioColors.Violet else StudioColors.TextMuted, modifier = Modifier.size(17.dp))
+                }
+                IconButton(onClick = onToggleWordWrap, modifier = Modifier.size(32.dp)) {
+                    Icon(Icons.Rounded.WrapText, "Word Wrap", tint = if (state.wordWrap) StudioColors.Cyan else StudioColors.TextMuted, modifier = Modifier.size(17.dp))
                 }
                 Text(
                     text = "A-",
@@ -194,7 +232,7 @@ fun EditorScreen(
                     modifier = Modifier
                         .clip(RoundedCornerShape(8.dp))
                         .clickable { onChangeFontSize(-1) }
-                        .padding(horizontal = 7.dp, vertical = 5.dp)
+                        .padding(horizontal = 6.dp, vertical = 5.dp)
                 )
                 Text(
                     text = "A+",
@@ -204,20 +242,19 @@ fun EditorScreen(
                     modifier = Modifier
                         .clip(RoundedCornerShape(8.dp))
                         .clickable { onChangeFontSize(1) }
-                        .padding(horizontal = 7.dp, vertical = 5.dp)
+                        .padding(horizontal = 6.dp, vertical = 5.dp)
                 )
                 if (dirty) {
-                    IconButton(onClick = onDiscardFile, modifier = Modifier.size(34.dp)) {
-                        Icon(
-                            Icons.Rounded.Restore,
-                            contentDescription = "Batal ubah",
-                            tint = StudioColors.Rose,
-                            modifier = Modifier.size(18.dp)
-                        )
+                    IconButton(onClick = onDiscardFile, modifier = Modifier.size(32.dp)) {
+                        Icon(Icons.Rounded.Restore, "Batal ubah", tint = StudioColors.Amber, modifier = Modifier.size(17.dp))
                     }
+                }
+                IconButton(onClick = { confirmDelete = true }, modifier = Modifier.size(32.dp)) {
+                    Icon(Icons.Rounded.DeleteOutline, "Hapus file", tint = StudioColors.Rose, modifier = Modifier.size(17.dp))
                 }
             }
 
+            Spacer(Modifier.width(6.dp))
             Row(
                 modifier = Modifier
                     .clip(RoundedCornerShape(10.dp))
@@ -234,7 +271,7 @@ fun EditorScreen(
                 )
                 Spacer(Modifier.width(4.dp))
                 Text(
-                    text = if (dirty) "Stage Diff" else "Tersimpan",
+                    text = if (dirty) "Stage" else "Aman",
                     fontSize = 11.sp,
                     fontWeight = FontWeight.Bold,
                     color = if (dirty) StudioColors.DarkOnAccent else StudioColors.TextMuted
@@ -278,11 +315,7 @@ fun EditorScreen(
                         modifier = Modifier
                             .clip(RoundedCornerShape(10.dp))
                             .background(if (state.useRegex) Color(0x3338BDF8) else StudioColors.SurfaceElevated)
-                            .border(
-                                1.dp,
-                                if (state.useRegex) StudioColors.Cyan else StudioColors.Border,
-                                RoundedCornerShape(10.dp)
-                            )
+                            .border(1.dp, if (state.useRegex) StudioColors.Cyan else StudioColors.Border, RoundedCornerShape(10.dp))
                             .clickable(onClick = onToggleRegex)
                             .padding(horizontal = 10.dp, vertical = 14.dp)
                     ) {
@@ -315,18 +348,13 @@ fun EditorScreen(
                             .clickable(onClick = onApplyReplace)
                             .padding(horizontal = 14.dp, vertical = 14.dp)
                     ) {
-                        Text(
-                            text = "Ganti",
-                            fontSize = 11.sp,
-                            fontWeight = FontWeight.Bold,
-                            color = StudioColors.DarkOnAccent
-                        )
+                        Text("Ganti", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = StudioColors.DarkOnAccent)
                     }
                 }
             }
         }
 
-        // Main Code Editor Surface with Line Numbers
+        // Main Code Editor / Preview Surface
         val vScroll = rememberScrollState()
         val hScroll = rememberScrollState()
         Column(
@@ -337,53 +365,72 @@ fun EditorScreen(
                 .background(Color(0xFF0A0D14))
                 .border(1.dp, StudioColors.Border, RoundedCornerShape(16.dp))
         ) {
-            Row(
-                modifier = Modifier
-                    .weight(1f)
-                    .fillMaxWidth()
-                    .verticalScroll(vScroll)
-            ) {
-                // Line Numbers Gutter
+            if (state.showPreviewMode) {
                 Column(
                     modifier = Modifier
-                        .background(Color(0xFF070A10))
-                        .padding(horizontal = 8.dp, vertical = 12.dp),
-                    horizontalAlignment = Alignment.End
+                        .weight(1f)
+                        .fillMaxWidth()
+                        .verticalScroll(vScroll)
+                        .padding(14.dp)
                 ) {
-                    val lineNumStyle = TextStyle(
+                    Text(
+                        text = "PREVIEW · ${activeMeta?.name ?: activePath}",
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Bold,
                         fontFamily = FontFamily.Monospace,
-                        fontSize = state.editorFontSizeSp.sp,
-                        lineHeight = (state.editorFontSizeSp * 1.55f).sp,
-                        color = StudioColors.TextDim
+                        color = StudioColors.Violet
                     )
-                    for (i in 1..lineCount) {
-                        Text(text = i.toString(), style = lineNumStyle)
-                    }
-                }
-
-                // Editable Text Surface
-                val codeMod = if (state.wordWrap) {
-                    Modifier
-                        .weight(1f)
-                        .padding(12.dp)
-                } else {
-                    Modifier
-                        .weight(1f)
-                        .horizontalScroll(hScroll)
-                        .padding(12.dp)
-                }
-                BasicTextField(
-                    value = content,
-                    onValueChange = onContentChange,
-                    cursorBrush = SolidColor(StudioColors.Cyan),
-                    textStyle = TextStyle(
-                        fontFamily = FontFamily.Monospace,
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        text = content,
                         fontSize = state.editorFontSizeSp.sp,
-                        lineHeight = (state.editorFontSizeSp * 1.55f).sp,
+                        lineHeight = (state.editorFontSizeSp * 1.6f).sp,
+                        fontFamily = if (activeMeta?.language == "Markdown") FontFamily.SansSerif else FontFamily.Monospace,
                         color = StudioColors.TextPrimary
-                    ),
-                    modifier = codeMod
-                )
+                    )
+                }
+            } else {
+                Row(
+                    modifier = Modifier
+                        .weight(1f)
+                        .fillMaxWidth()
+                        .verticalScroll(vScroll)
+                ) {
+                    Column(
+                        modifier = Modifier
+                            .background(Color(0xFF070A10))
+                            .padding(horizontal = 8.dp, vertical = 12.dp),
+                        horizontalAlignment = Alignment.End
+                    ) {
+                        val lineNumStyle = TextStyle(
+                            fontFamily = FontFamily.Monospace,
+                            fontSize = state.editorFontSizeSp.sp,
+                            lineHeight = (state.editorFontSizeSp * 1.55f).sp,
+                            color = StudioColors.TextDim
+                        )
+                        for (i in 1..lineCount) {
+                            Text(text = i.toString(), style = lineNumStyle)
+                        }
+                    }
+
+                    val codeMod = if (state.wordWrap) {
+                        Modifier.weight(1f).padding(12.dp)
+                    } else {
+                        Modifier.weight(1f).horizontalScroll(hScroll).padding(12.dp)
+                    }
+                    BasicTextField(
+                        value = content,
+                        onValueChange = onContentChange,
+                        cursorBrush = SolidColor(StudioColors.Cyan),
+                        textStyle = TextStyle(
+                            fontFamily = FontFamily.Monospace,
+                            fontSize = state.editorFontSizeSp.sp,
+                            lineHeight = (state.editorFontSizeSp * 1.55f).sp,
+                            color = StudioColors.TextPrimary
+                        ),
+                        modifier = codeMod
+                    )
+                }
             }
 
             // Status Bar
@@ -395,13 +442,13 @@ fun EditorScreen(
                 horizontalArrangement = Arrangement.SpaceBetween
             ) {
                 Text(
-                    text = "${activeMeta?.language ?: "Text"} · UTF-8",
+                    text = "${activeMeta?.language ?: "Text"} · UTF-8 · ${if (state.showPreviewMode) "Preview" else "Edit"}",
                     fontSize = 10.sp,
                     fontFamily = FontFamily.Monospace,
                     color = StudioColors.TextMuted
                 )
                 Text(
-                    text = "$lineCount baris · ${content.length} kar · ${state.editorFontSizeSp}sp",
+                    text = "$lineCount baris · ${content.length} kar",
                     fontSize = 10.sp,
                     fontFamily = FontFamily.Monospace,
                     color = StudioColors.TextMuted
@@ -410,16 +457,7 @@ fun EditorScreen(
         }
 
         // Quick Coding Symbol Bar
-        val symbols = listOf(
-            "TAB" to "    ",
-            "{ }" to "{}",
-            "( )" to "()",
-            "->" to " -> ",
-            "val " to "val ",
-            "fun " to "fun ",
-            "::" to "::",
-            "\"\"" to "\"\""
-        )
+        val symbols = listOf("TAB" to "    ", "{ }" to "{}", "( )" to "()", "->" to " -> ", "val " to "val ", "fun " to "fun ", "::" to "::", "\"\"" to "\"\"")
         Row(
             modifier = Modifier
                 .fillMaxWidth()
@@ -435,13 +473,7 @@ fun EditorScreen(
                         .clickable { onInsertSymbol(payload) }
                         .padding(horizontal = 12.dp, vertical = 8.dp)
                 ) {
-                    Text(
-                        text = label,
-                        fontSize = 11.sp,
-                        fontFamily = FontFamily.Monospace,
-                        fontWeight = FontWeight.Bold,
-                        color = StudioColors.Cyan
-                    )
+                    Text(text = label, fontSize = 11.sp, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, color = StudioColors.Cyan)
                 }
             }
         }
