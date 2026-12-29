@@ -93,6 +93,7 @@ fun HomeScreen(
     onOpenFile: (RepoFile) -> Unit
 ) {
     var showToken by remember { mutableStateOf(false) }
+    var showPatField by remember { mutableStateOf(false) }
     var showAddFileDialog by remember { mutableStateOf(false) }
     var showAddFolderDialog by remember { mutableStateOf(false) }
     var pendingDeletePath by remember { mutableStateOf<String?>(null) }
@@ -356,7 +357,7 @@ fun HomeScreen(
                         color = StudioColors.TextPrimary
                     )
                     Text(
-                        text = "Daftar Repo Saya",
+                        text = if (state.showRepoPicker && state.userRepos.isNotEmpty()) "Tutup Daftar" else "Daftar Repo Saya",
                         fontSize = 11.sp,
                         fontWeight = FontWeight.SemiBold,
                         color = StudioColors.Cyan,
@@ -372,6 +373,7 @@ fun HomeScreen(
                     value = state.repoUrlInput,
                     onValueChange = onRepoUrlChange,
                     label = { Text("URL atau owner/repo", fontSize = 11.sp) },
+                    placeholder = { Text("https://github.com/owner/repo", fontSize = 11.sp, color = StudioColors.TextDim) },
                     singleLine = true,
                     shape = RoundedCornerShape(12.dp),
                     colors = fieldColors,
@@ -383,6 +385,7 @@ fun HomeScreen(
                     value = state.branchInput,
                     onValueChange = onBranchChange,
                     label = { Text("Branch (opsional)", fontSize = 11.sp) },
+                    placeholder = { Text("main", fontSize = 11.sp, color = StudioColors.TextDim) },
                     singleLine = true,
                     shape = RoundedCornerShape(12.dp),
                     colors = fieldColors,
@@ -390,46 +393,74 @@ fun HomeScreen(
                 )
                 Spacer(Modifier.height(8.dp))
 
-                OutlinedTextField(
-                    value = state.tokenInput,
-                    onValueChange = onTokenChange,
-                    label = { Text("GitHub PAT (opsional untuk commit/privat)", fontSize = 11.sp) },
-                    singleLine = true,
-                    shape = RoundedCornerShape(12.dp),
-                    colors = fieldColors,
-                    visualTransformation = if (showToken) VisualTransformation.None else PasswordVisualTransformation(),
-                    trailingIcon = {
-                        IconButton(onClick = { showToken = !showToken }) {
-                            Icon(
-                                imageVector = if (showToken) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
-                                contentDescription = "Toggle token",
-                                tint = StudioColors.TextMuted
-                            )
-                        }
-                    },
-                    modifier = Modifier.fillMaxWidth()
-                )
-
+                val hasAnyToken = state.hasSavedToken || state.tokenInput.isNotBlank()
                 Row(
-                    verticalAlignment = Alignment.CenterVertically,
-                    modifier = Modifier.padding(top = 4.dp)
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(Color(0xFF0E131E))
+                        .border(1.dp, if (hasAnyToken) StudioColors.Emerald.copy(alpha = 0.45f) else StudioColors.Border, RoundedCornerShape(12.dp))
+                        .clickable { showPatField = !showPatField }
+                        .padding(horizontal = 12.dp, vertical = 10.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
                 ) {
-                    Checkbox(
-                        checked = state.rememberToken,
-                        onCheckedChange = onRememberTokenChange,
-                        colors = CheckboxDefaults.colors(
-                            checkedColor = StudioColors.Cyan,
-                            checkmarkColor = StudioColors.DarkOnAccent
-                        )
+                    Text(
+                        text = if (hasAnyToken) "Autentikasi GitHub terhubung" else "Atur Token GitHub (opsional)",
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = if (hasAnyToken) StudioColors.Emerald else StudioColors.TextMuted
                     )
                     Text(
-                        text = if (state.encryptionAvailable)
-                            "Simpan terenkripsi (Android Keystore)"
-                        else
-                            "Simpan di memori sesi saja",
+                        text = if (showPatField) "Sembunyikan" else if (hasAnyToken) "Ubah" else "Tambah",
                         fontSize = 11.sp,
-                        color = StudioColors.TextMuted
+                        fontWeight = FontWeight.Bold,
+                        color = StudioColors.Cyan
                     )
+                }
+
+                if (showPatField) {
+                    Spacer(Modifier.height(8.dp))
+                    OutlinedTextField(
+                        value = state.tokenInput,
+                        onValueChange = onTokenChange,
+                        label = { Text("GitHub PAT (untuk commit / repo privat)", fontSize = 11.sp) },
+                        singleLine = true,
+                        shape = RoundedCornerShape(12.dp),
+                        colors = fieldColors,
+                        visualTransformation = if (showToken) VisualTransformation.None else PasswordVisualTransformation(),
+                        trailingIcon = {
+                            IconButton(onClick = { showToken = !showToken }) {
+                                Icon(
+                                    imageVector = if (showToken) Icons.Rounded.VisibilityOff else Icons.Rounded.Visibility,
+                                    contentDescription = "Toggle token",
+                                    tint = StudioColors.TextMuted
+                                )
+                            }
+                        },
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        modifier = Modifier.padding(top = 4.dp)
+                    ) {
+                        Checkbox(
+                            checked = state.rememberToken,
+                            onCheckedChange = onRememberTokenChange,
+                            colors = CheckboxDefaults.colors(
+                                checkedColor = StudioColors.Cyan,
+                                checkmarkColor = StudioColors.DarkOnAccent
+                            )
+                        )
+                        Text(
+                            text = if (state.encryptionAvailable)
+                                "Simpan terenkripsi (Android Keystore)"
+                            else
+                                "Simpan di memori sesi saja",
+                            fontSize = 11.sp,
+                            color = StudioColors.TextMuted
+                        )
+                    }
                 }
 
                 Spacer(Modifier.height(8.dp))
@@ -441,7 +472,7 @@ fun HomeScreen(
                     onClick = onOpenGitHub
                 )
 
-                if (state.userRepos.isNotEmpty()) {
+                if (state.showRepoPicker && state.userRepos.isNotEmpty()) {
                     Spacer(Modifier.height(10.dp))
                     Text("Pilih Repository (${state.userRepos.size})", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = StudioColors.TextMuted)
                     Spacer(Modifier.height(6.dp))

@@ -2,6 +2,7 @@ package app.riynkk.repostudio.ui.screens
 
 import android.content.Intent
 import android.net.Uri
+import android.widget.Toast
 import androidx.compose.foundation.background
 import androidx.compose.foundation.border
 import androidx.compose.foundation.clickable
@@ -17,10 +18,11 @@ import androidx.compose.foundation.layout.height
 import androidx.compose.foundation.layout.padding
 import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.lazy.LazyColumn
-import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
+import androidx.compose.material.icons.rounded.Code
+import androidx.compose.material.icons.rounded.Share
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -44,6 +46,7 @@ fun DeveloperScreen() {
         try {
             context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(url)))
         } catch (_: Exception) {
+            Toast.makeText(context, "Tidak dapat membuka tautan", Toast.LENGTH_SHORT).show()
         }
     }
 
@@ -60,31 +63,32 @@ fun DeveloperScreen() {
                 ) {
                     Box(
                         modifier = Modifier
-                            .size(82.dp)
-                            .clip(CircleShape)
+                            .size(78.dp)
+                            .clip(RoundedCornerShape(22.dp))
                             .background(Brush.linearGradient(listOf(StudioColors.Cyan, StudioColors.Violet))),
                         contentAlignment = Alignment.Center
                     ) {
-                        Text(
-                            text = "RK",
-                            fontSize = 26.sp,
-                            fontWeight = FontWeight.ExtraBold,
-                            color = StudioColors.DarkOnAccent
+                        Icon(
+                            imageVector = Icons.Rounded.Code,
+                            contentDescription = "Ikon aplikasi RepoStudio",
+                            tint = StudioColors.DarkOnAccent,
+                            modifier = Modifier.size(40.dp)
                         )
                     }
                     Spacer(Modifier.height(12.dp))
                     Text("riynkkazis", fontSize = 20.sp, fontWeight = FontWeight.ExtraBold)
                     Text(
-                        text = "Pemilik Repository · Android & Web",
+                        text = "Android & Web Developer",
                         fontSize = 12.sp,
                         color = StudioColors.Cyan,
                         fontWeight = FontWeight.Medium
                     )
-                    Spacer(Modifier.height(8.dp))
+                    Spacer(Modifier.height(6.dp))
                     Text(
-                        text = "Silakan sesuaikan biodata dan kontak developer di DeveloperScreen.kt sebelum rilis.",
+                        text = "Pengembang RepoStudio — workspace mobile terbuka untuk mengelola repository GitHub & proyek Android langsung dari ponsel.",
                         fontSize = 11.sp,
-                        color = StudioColors.TextMuted
+                        color = StudioColors.TextMuted,
+                        lineHeight = 16.sp
                     )
                 }
             }
@@ -92,7 +96,7 @@ fun DeveloperScreen() {
 
         item {
             GlassCard {
-                Text("Tautan Proyek", fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                Text("Tautan & Dukungan", fontSize = 13.sp, fontWeight = FontWeight.Bold)
                 Spacer(Modifier.height(8.dp))
                 LinkRow(
                     title = "Profil GitHub (@riynkkazis)",
@@ -101,10 +105,46 @@ fun DeveloperScreen() {
                 )
                 Spacer(Modifier.height(8.dp))
                 LinkRow(
+                    title = "Source Code RepoStudio",
+                    subtitle = "github.com/riynkkazis/repo-studio",
+                    onClick = { openUrl("https://github.com/riynkkazis/repo-studio") }
+                )
+                Spacer(Modifier.height(8.dp))
+                LinkRow(
                     title = "Repository Studio Web",
                     subtitle = "riynkkazis.github.io/repository-studio/",
                     onClick = { openUrl("https://riynkkazis.github.io/repository-studio/") }
                 )
+                Spacer(Modifier.height(8.dp))
+                LinkRow(
+                    title = "Laporkan Bug / Saran Fitur",
+                    subtitle = "github.com/riynkkazis/repo-studio/issues",
+                    onClick = { openUrl("https://github.com/riynkkazis/repo-studio/issues") }
+                )
+                Spacer(Modifier.height(8.dp))
+                Row(
+                    modifier = Modifier
+                        .fillMaxWidth()
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(Color(0xFF0E131E))
+                        .border(1.dp, StudioColors.Border, RoundedCornerShape(12.dp))
+                        .clickable {
+                            val share = Intent(Intent.ACTION_SEND).apply {
+                                type = "text/plain"
+                                putExtra(Intent.EXTRA_TEXT, "RepoStudio Android: https://github.com/riynkkazis/repo-studio")
+                            }
+                            context.startActivity(Intent.createChooser(share, "Bagikan RepoStudio"))
+                        }
+                        .padding(horizontal = 12.dp, vertical = 12.dp),
+                    horizontalArrangement = Arrangement.SpaceBetween,
+                    verticalAlignment = Alignment.CenterVertically
+                ) {
+                    Column(modifier = Modifier.weight(1f)) {
+                        Text("Bagikan Aplikasi", fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = StudioColors.TextPrimary)
+                        Text("Kirim tautan repository ke teman", fontSize = 10.sp, color = StudioColors.TextMuted)
+                    }
+                    Icon(Icons.Rounded.Share, null, tint = StudioColors.Emerald, modifier = Modifier.size(16.dp))
+                }
             }
         }
     }

@@ -40,6 +40,7 @@ import androidx.compose.material.icons.rounded.Edit
 import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.SwapHoriz
 import androidx.compose.material3.Icon
+import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.IconButton
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -88,6 +89,7 @@ fun AssetPreviewDialog(
     binaryBytes: ByteArray?,
     textContent: String?,
     references: List<String>,
+    isLoading: Boolean = false,
     onDismiss: () -> Unit,
     onReplace: () -> Unit,
     onOpenInEditor: (() -> Unit)?
@@ -152,7 +154,13 @@ fun AssetPreviewDialog(
                     .border(1.dp, StudioColors.Border, RoundedCornerShape(16.dp)),
                 contentAlignment = Alignment.Center
             ) {
-                if (showSource && textContent != null) {
+                if (isLoading) {
+                    Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
+                        CircularProgressIndicator(color = StudioColors.Cyan, modifier = Modifier.size(32.dp), strokeWidth = 3.dp)
+                        Spacer(Modifier.height(10.dp))
+                        Text("Mengunduh aset dari GitHub...", fontSize = 11.sp, color = StudioColors.TextMuted)
+                    }
+                } else if (showSource && textContent != null) {
                     Box(
                         modifier = Modifier
                             .fillMaxSize()

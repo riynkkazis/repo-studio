@@ -83,6 +83,7 @@ fun StudiosScreen(
     onApplyMultiRebrand: (MultiRebrandPlan) -> Unit,
     onApplyBulkReplace: (BulkReplacePlan) -> Unit,
     onOpenFileInEditor: (String) -> Unit,
+    onRequestAssetPreview: (String) -> Unit,
     onRollbackRebrand: () -> Unit,
     onReplaceAsset: (String) -> Unit,
     onDeleteAsset: (String) -> Unit,
@@ -136,7 +137,8 @@ fun StudiosScreen(
                 state = state,
                 onReplace = onReplaceAsset,
                 onDelete = onDeleteAsset,
-                onOpenInEditor = onOpenFileInEditor
+                onOpenInEditor = onOpenFileInEditor,
+                onRequestAssetPreview = onRequestAssetPreview
             )
             StudioTab.APPEARANCE -> AppearanceTab(
                 state = state,
@@ -298,7 +300,8 @@ private fun AssetsTab(
     state: StudioUiState,
     onReplace: (String) -> Unit,
     onDelete: (String) -> Unit,
-    onOpenInEditor: (String) -> Unit
+    onOpenInEditor: (String) -> Unit,
+    onRequestAssetPreview: (String) -> Unit
 ) {
     var query by remember { mutableStateOf("") }
     var filterMode by remember { mutableStateOf("Semua") }
@@ -378,7 +381,7 @@ private fun AssetsTab(
                     .clip(RoundedCornerShape(14.dp))
                     .background(StudioColors.Surface)
                     .border(1.dp, StudioColors.Border, RoundedCornerShape(14.dp))
-                    .clickable { previewAsset = asset }
+                    .clickable { previewAsset = asset; onRequestAssetPreview(asset.path) }
                     .padding(horizontal = 12.dp, vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
@@ -394,7 +397,7 @@ private fun AssetsTab(
                     Text("${asset.format} · ${asset.sizeBytes} B$dim", fontSize = 10.sp, color = StudioColors.Cyan, fontFamily = FontFamily.Monospace)
                     Text(asset.path, fontSize = 9.sp, color = StudioColors.TextDim, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
-                IconButton(onClick = { previewAsset = asset }, modifier = Modifier.size(32.dp)) {
+                IconButton(onClick = { previewAsset = asset; onRequestAssetPreview(asset.path) }, modifier = Modifier.size(32.dp)) {
                     Icon(Icons.Rounded.Visibility, "Pratinjau aset", tint = StudioColors.Emerald, modifier = Modifier.size(16.dp))
                 }
                 IconButton(onClick = { onReplace(asset.path) }, modifier = Modifier.size(32.dp)) {
@@ -417,6 +420,7 @@ private fun AssetsTab(
             binaryBytes = state.binaryEntries[asset.path],
             textContent = textContent,
             references = refs,
+            isLoading = state.loadingAssetPath == asset.path,
             onDismiss = { previewAsset = null },
             onReplace = {
                 previewAsset = null

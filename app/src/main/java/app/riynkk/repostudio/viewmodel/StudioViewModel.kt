@@ -52,13 +52,16 @@ data class StudioUiState(
 
     // Connection & Project
     val source: ProjectSource = ProjectSource.NONE,
-    val repoUrlInput: String = "https://github.com/riynkkazis/repo-studio",
-    val branchInput: String = "main",
+    val repoUrlInput: String = "",
+    val branchInput: String = "",
     val tokenInput: String = "",
     val rememberToken: Boolean = true,
     val hasSavedToken: Boolean = false,
     val encryptionAvailable: Boolean = true,
     val userRepos: List<GitHubRepoMeta> = emptyList(),
+    val showRepoPicker: Boolean = false,
+    val isRefreshingActions: Boolean = false,
+    val loadingAssetPath: String? = null,
     val owner: String = "",
     val repoName: String = "",
     val activeBranch: String = "main",
@@ -224,6 +227,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                     isLoading = false,
                     loadingLabel = "",
                     userRepos = repos,
+                    showRepoPicker = true,
                     hasSavedToken = tokenStore.hasPersistedToken(),
                     statusMessage = "${repos.size} repository ditemukan."
                 )
@@ -240,7 +244,8 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
     fun selectUserRepository(meta: GitHubRepoMeta) {
         uiState = uiState.copy(
             repoUrlInput = "https://github.com/${meta.owner}/${meta.repo}",
-            branchInput = meta.defaultBranch
+            branchInput = meta.defaultBranch,
+            showRepoPicker = false
         )
         openGitHubRepository()
     }
@@ -935,16 +940,61 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
+    fun toggleRepoPicker() {
+        if (uiState.userRepos.isEmpty()) {
+            loadUserRepositories()
+        } else {
+            uiState = uiState.copy(showRepoPicker = !uiState.showRepoPicker)
+        }
+    }
+
+    fun loadAssetPreview(path: String) {
+        if (uiState.source != ProjectSource.GITHUB) return
+        if (uiState.binaryEntries.containsKey(path) || uiState.buffers.containsKey(path)) return
+        if (uiState.loadingAssetPath == path) return
+
+        val token = resolveActiveToken()
+        val owner = uiState.owner
+        val repo = uiState.repoName
+        val branch = uiState.activeBranch.ifBlank { "main" }
+        val ext = path.substringAfterLast('.', "").lowercase()
+        val isTextAsset = ext in setOf("xml", "svg", "json")
+
+        viewModelScope.launch {
+            uiState = uiState.copy(loadingAssetPath = path)
+            try {
+                val bytes = githubApi.getFileContentBytes(owner, repo, branch, path, token)
+                if (isTextAsset || !GitBlobUtils.isBinaryContent(bytes)) {
+                    val text = String(bytes, Charsets.UTF_8)
+                    uiState = uiState.copy(
+                        buffers = uiState.buffers + (path to text),
+                        loadingAssetPath = if (uiState.loadingAssetPath == path) null else uiState.loadingAssetPath
+                    )
+                } else {
+                    uiState = uiState.copy(
+                        binaryEntries = uiState.binaryEntries + (path to bytes),
+                        loadingAssetPath = if (uiState.loadingAssetPath == path) null else uiState.loadingAssetPath
+                    )
+                }
+            } catch (_: Exception) {
+                uiState = uiState.copy(
+                    loadingAssetPath = if (uiState.loadingAssetPath == path) null else uiState.loadingAssetPath
+                )
+            }
+        }
+    }
+
     fun refreshActions() {
         if (uiState.source != ProjectSource.GITHUB) return
         val token = resolveActiveToken()
         viewModelScope.launch {
+            uiState = uiState.copy(isRefreshingActions = true)
             try {
                 val workflows = githubApi.getWorkflows(uiState.owner, uiState.repoName, token)
                 val runs = githubApi.getWorkflowRuns(uiState.owner, uiState.repoName, token)
-                uiState = uiState.copy(workflows = workflows, workflowRuns = runs)
+                uiState = uiState.copy(workflows = workflows, workflowRuns = runs, isRefreshingActions = false)
             } catch (e: Exception) {
-                uiState = uiState.copy(errorMessage = e.message ?: "Gagal memuat GitHub Actions.")
+                uiState = uiState.copy(isRefreshingActions = false, errorMessage = e.message ?: "Gagal memuat GitHub Actions.")
             }
         }
     }

@@ -72,7 +72,7 @@ object AssetEngine {
             val inDrawable = p.contains("/drawable") || p.contains("/mipmap")
             val inAnim = p.contains("/anim/") || p.contains("/animator/")
             val text = textContents[file.path]
-            val isLottie = ext == "json" && text != null && text.contains("\"layers\"") && text.contains("\"v\"")
+            val isLottie = ext == "json" && ((text != null && text.contains("\"layers\"") && text.contains("\"v\"")) || p.contains("lottie") || p.contains("/raw/"))
             val isAsset = ext in ASSET_EXTS || ((inDrawable || inAnim) && ext == "xml") || isLottie
             if (!isAsset) return@mapNotNull null
 
@@ -81,6 +81,7 @@ object AssetEngine {
                 isLottie -> "LOTTIE JSON"
                 bytes != null -> detectFormat(bytes, ext)
                 ext == "xml" && text != null -> classifyXmlFormat(p, text).second
+                ext == "xml" -> classifyXmlByPath(p).second
                 else -> ext.uppercase()
             }
             val kind = when {
@@ -91,7 +92,7 @@ object AssetEngine {
                 format == "GIF" -> AssetKind.GIF
                 format == "SVG" -> AssetKind.SVG
                 ext == "xml" && text != null -> classifyXmlFormat(p, text).first
-                ext == "xml" -> AssetKind.XML_DRAWABLE
+                ext == "xml" -> classifyXmlByPath(p).first
                 else -> AssetKind.OTHER
             }
             val dims = if (bytes != null) readImageDimensions(bytes) else null
@@ -110,6 +111,18 @@ object AssetEngine {
                 warning = warning
             )
         }.sortedBy { it.path.lowercase() }
+    }
+
+    fun classifyXmlByPath(lowerPath: String): Pair<AssetKind, String> {
+        return when {
+            lowerPath.contains("splash") -> AssetKind.SPLASH_XML to "SPLASH XML"
+            lowerPath.contains("/anim/") || lowerPath.contains("/animator/") ||
+                lowerPath.contains("anim_") || lowerPath.contains("fade") ||
+                lowerPath.contains("slide") || lowerPath.contains("rotate") -> AssetKind.ANIMATION_XML to "ANIM XML"
+            lowerPath.contains("ic_") -> AssetKind.VECTOR_XML to "VECTOR XML"
+            lowerPath.contains("bg_") || lowerPath.contains("shape") || lowerPath.contains("background") -> AssetKind.SHAPE_XML to "SHAPE XML"
+            else -> AssetKind.XML_DRAWABLE to "XML"
+        }
     }
 
     fun classifyXmlFormat(lowerPath: String, xml: String): Pair<AssetKind, String> {

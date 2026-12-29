@@ -175,7 +175,7 @@ private fun RepoStudioRoot(vm: StudioViewModel = viewModel()) {
                         onBranchChange = vm::updateBranchInput,
                         onTokenChange = vm::updateTokenInput,
                         onRememberTokenChange = vm::toggleRememberToken,
-                        onLoadUserRepos = vm::loadUserRepositories,
+                        onLoadUserRepos = vm::toggleRepoPicker,
                         onSelectUserRepo = vm::selectUserRepository,
                         onOpenGitHub = vm::openGitHubRepository,
                         onImportZip = { openZipLauncher.launch(arrayOf("application/zip", "application/octet-stream")) },
@@ -239,6 +239,7 @@ private fun RepoStudioRoot(vm: StudioViewModel = viewModel()) {
                         onApplyMultiRebrand = vm::applyMultiRebrand,
                         onApplyBulkReplace = vm::applyBulkReplace,
                         onOpenFileInEditor = { path -> state.files.firstOrNull { it.path == path }?.let(vm::openFile) },
+                        onRequestAssetPreview = vm::loadAssetPreview,
                         onRollbackRebrand = vm::rollbackLastRebrand,
                         onReplaceAsset = { path ->
                             pendingReplacePath = path

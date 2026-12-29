@@ -20,7 +20,16 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import android.content.Intent
 import android.widget.Toast
+import androidx.compose.animation.core.LinearEasing
+import androidx.compose.animation.core.RepeatMode
+import androidx.compose.animation.core.animateFloat
+import androidx.compose.animation.core.infiniteRepeatable
+import androidx.compose.animation.core.rememberInfiniteTransition
+import androidx.compose.animation.core.tween
+import androidx.compose.material.icons.rounded.Share
+import androidx.compose.ui.draw.rotate
 import androidx.compose.material.icons.rounded.ContentCopy
 import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.ui.platform.LocalClipboardManager
@@ -352,8 +361,22 @@ fun GitScreen(
                         verticalAlignment = Alignment.CenterVertically
                     ) {
                         Text("GitHub Actions", fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                        val spinTransition = rememberInfiniteTransition(label = "actionsRefresh")
+                        val spinAngle by spinTransition.animateFloat(
+                            initialValue = 0f,
+                            targetValue = 360f,
+                            animationSpec = infiniteRepeatable(tween(900, easing = LinearEasing), RepeatMode.Restart),
+                            label = "spinAngle"
+                        )
                         IconButton(onClick = onRefreshActions, modifier = Modifier.size(32.dp)) {
-                            Icon(Icons.Rounded.Refresh, "Muat ulang Actions", tint = StudioColors.Cyan, modifier = Modifier.size(18.dp))
+                            Icon(
+                                Icons.Rounded.Refresh,
+                                "Muat ulang Actions",
+                                tint = StudioColors.Cyan,
+                                modifier = Modifier
+                                    .size(18.dp)
+                                    .rotate(if (state.isRefreshingActions) spinAngle else 0f)
+                            )
                         }
                     }
 
@@ -428,6 +451,23 @@ fun GitScreen(
                                 Text(run.conclusion ?: run.status, fontSize = 11.sp, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, color = statusColor)
                                 if (run.htmlUrl.isNotBlank()) {
                                     Spacer(Modifier.width(6.dp))
+                                    if ((run.conclusion ?: run.status) == "failure") {
+                                        Icon(
+                                            Icons.Rounded.Share,
+                                            contentDescription = "Bagikan error run",
+                                            tint = StudioColors.Rose,
+                                            modifier = Modifier
+                                                .size(16.dp)
+                                                .clickable {
+                                                    val share = Intent(Intent.ACTION_SEND).apply {
+                                                        type = "text/plain"
+                                                        putExtra(Intent.EXTRA_TEXT, "Build gagal: ${run.name} (${run.branch})\n${run.htmlUrl}")
+                                                    }
+                                                    ctx.startActivity(Intent.createChooser(share, "Bagikan log kegagalan"))
+                                                }
+                                        )
+                                        Spacer(Modifier.width(6.dp))
+                                    }
                                     Icon(
                                         Icons.Rounded.ContentCopy,
                                         contentDescription = "Salin URL run",
