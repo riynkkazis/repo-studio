@@ -160,10 +160,12 @@ object LanguageEngine {
             .replace("<", "&lt;")
             .replace(">", "&gt;")
         val existingRegex = Regex("""<string\s+name="${Regex.escape(safeKey)}"([^>]*)>[\s\S]*?</string>""")
+        val match = existingRegex.find(xml)
         return when {
-            existingRegex.containsMatchIn(xml) -> existingRegex.replaceFirst(xml) { m ->
-                """<string name="$safeKey"${m.groupValues[1]}>$escaped</string>"""
-            }
+            match != null -> xml.replaceRange(
+                match.range,
+                """<string name="$safeKey"${match.groupValues[1]}>$escaped</string>"""
+            )
             xml.contains("</resources>") -> xml.replace("</resources>", """    <string name="$safeKey">$escaped</string>""" + "\n</resources>")
             else -> "<resources>\n    <string name=\"$safeKey\">$escaped</string>\n</resources>\n"
         }
