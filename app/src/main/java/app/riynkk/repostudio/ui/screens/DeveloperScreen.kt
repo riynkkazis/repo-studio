@@ -20,7 +20,7 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.shape.CircleShape
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
-import androidx.compose.material.icons.rounded.OpenInNew
+import androidx.compose.material.icons.automirrored.rounded.OpenInNew
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
@@ -127,6 +127,6 @@ private fun LinkRow(title: String, subtitle: String, onClick: () -> Unit) {
             Text(title, fontSize = 12.sp, fontWeight = FontWeight.SemiBold, color = StudioColors.TextPrimary)
             Text(subtitle, fontSize = 10.sp, color = StudioColors.TextMuted)
         }
-        Icon(Icons.Rounded.OpenInNew, null, tint = StudioColors.Cyan, modifier = Modifier.size(16.dp))
+        Icon(Icons.AutoMirrored.Rounded.OpenInNew, null, tint = StudioColors.Cyan, modifier = Modifier.size(16.dp))
     }
 }

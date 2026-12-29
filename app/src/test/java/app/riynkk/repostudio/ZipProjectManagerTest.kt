@@ -72,11 +72,20 @@ class ZipProjectManagerTest {
 
     @Test
     fun warnsOnDuplicateEntries() {
-        val zipBytes = buildZip(
+        // ZipOutputStream rejects duplicate names on write; write distinct same-length name
+        // then patch raw header bytes to produce a real ZIP containing two identical entries.
+        val raw = buildZip(
             "repo/a.txt" to "lama".toByteArray(),
-            "repo/a.txt" to "baru".toByteArray()
+            "repo/b.txt" to "baru".toByteArray()
         )
-        val imported = ZipCore.readZip(ByteArrayInputStream(zipBytes))
+        val needle = "repo/b.txt".toByteArray(Charsets.US_ASCII)
+        val replacement = "repo/a.txt".toByteArray(Charsets.US_ASCII)
+        for (i in 0..(raw.size - needle.size)) {
+            if (raw.sliceArray(i until i + needle.size).contentEquals(needle)) {
+                System.arraycopy(replacement, 0, raw, i, replacement.size)
+            }
+        }
+        val imported = ZipCore.readZip(ByteArrayInputStream(raw))
         assertEquals("baru", imported.textContents["a.txt"])
         assertTrue(imported.warnings.isNotEmpty())
     }

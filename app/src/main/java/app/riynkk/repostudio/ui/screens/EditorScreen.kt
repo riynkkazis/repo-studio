@@ -30,7 +30,7 @@ import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.Restore
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.Visibility
-import androidx.compose.material.icons.rounded.WrapText
+import androidx.compose.material.icons.automirrored.rounded.WrapText
 import androidx.compose.material3.AlertDialog
 import androidx.compose.material3.Icon
 import androidx.compose.material3.IconButton
@@ -222,7 +222,7 @@ fun EditorScreen(
                     Icon(Icons.Rounded.Visibility, "Preview", tint = if (state.showPreviewMode) StudioColors.Violet else StudioColors.TextMuted, modifier = Modifier.size(17.dp))
                 }
                 IconButton(onClick = onToggleWordWrap, modifier = Modifier.size(32.dp)) {
-                    Icon(Icons.Rounded.WrapText, "Word Wrap", tint = if (state.wordWrap) StudioColors.Cyan else StudioColors.TextMuted, modifier = Modifier.size(17.dp))
+                    Icon(Icons.AutoMirrored.Rounded.WrapText, "Word Wrap", tint = if (state.wordWrap) StudioColors.Cyan else StudioColors.TextMuted, modifier = Modifier.size(17.dp))
                 }
                 Text(
                     text = "A-",
