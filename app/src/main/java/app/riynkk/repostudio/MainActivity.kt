@@ -7,8 +7,11 @@ import androidx.activity.compose.setContent
 import androidx.activity.enableEdgeToEdge
 import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedContent
+import androidx.compose.animation.core.tween
 import androidx.compose.animation.fadeIn
 import androidx.compose.animation.fadeOut
+import androidx.compose.animation.scaleIn
+import androidx.compose.animation.scaleOut
 import androidx.compose.animation.slideInHorizontally
 import androidx.compose.animation.slideOutHorizontally
 import androidx.compose.animation.togetherWith
@@ -25,7 +28,11 @@ import androidx.compose.foundation.layout.size
 import androidx.compose.foundation.layout.width
 import androidx.compose.foundation.shape.RoundedCornerShape
 import androidx.compose.material.icons.Icons
+import androidx.compose.material.icons.rounded.AutoAwesome
 import androidx.compose.material.icons.rounded.Code
+import androidx.compose.material.icons.rounded.Home
+import androidx.compose.material.icons.rounded.Person
+import androidx.compose.material.icons.rounded.Source
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Surface
 import androidx.compose.material3.Text
@@ -117,19 +124,42 @@ private fun RepoStudioRoot(vm: StudioViewModel = viewModel()) {
                     .padding(horizontal = 16.dp, vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
+                val headerIcon = when (state.currentScreen) {
+                    AppScreen.HOME -> Icons.Rounded.Home
+                    AppScreen.EDITOR -> Icons.Rounded.Code
+                    AppScreen.STUDIOS -> Icons.Rounded.AutoAwesome
+                    AppScreen.GIT -> Icons.Rounded.Source
+                    AppScreen.MORE -> Icons.Rounded.Person
+                }
+                val headerColors = when (state.currentScreen) {
+                    AppScreen.HOME -> listOf(StudioColors.Cyan, StudioColors.Indigo)
+                    AppScreen.EDITOR -> listOf(StudioColors.Violet, StudioColors.Indigo)
+                    AppScreen.STUDIOS -> listOf(StudioColors.Cyan, StudioColors.Violet)
+                    AppScreen.GIT -> listOf(StudioColors.Emerald, StudioColors.Cyan)
+                    AppScreen.MORE -> listOf(StudioColors.Indigo, StudioColors.Violet)
+                }
                 Box(
                     modifier = Modifier
-                        .size(34.dp)
-                        .clip(RoundedCornerShape(11.dp))
-                        .background(Brush.linearGradient(listOf(StudioColors.Cyan, StudioColors.Indigo))),
+                        .size(36.dp)
+                        .clip(RoundedCornerShape(12.dp))
+                        .background(Brush.linearGradient(headerColors)),
                     contentAlignment = Alignment.Center
                 ) {
-                    Icon(
-                        imageVector = Icons.Rounded.Code,
-                        contentDescription = null,
-                        tint = StudioColors.DarkOnAccent,
-                        modifier = Modifier.size(18.dp)
-                    )
+                    AnimatedContent(
+                        targetState = headerIcon,
+                        transitionSpec = {
+                            (fadeIn(tween(180)) + scaleIn(initialScale = 0.78f, animationSpec = tween(180))) togetherWith
+                                (fadeOut(tween(120)) + scaleOut(targetScale = 0.85f, animationSpec = tween(120)))
+                        },
+                        label = "headerIconAnim"
+                    ) { icon ->
+                        Icon(
+                            imageVector = icon,
+                            contentDescription = null,
+                            tint = StudioColors.DarkOnAccent,
+                            modifier = Modifier.size(19.dp)
+                        )
+                    }
                 }
                 Spacer(Modifier.width(10.dp))
                 Column(modifier = Modifier.weight(1f)) {
@@ -162,8 +192,8 @@ private fun RepoStudioRoot(vm: StudioViewModel = viewModel()) {
             AnimatedContent(
                 targetState = state.currentScreen,
                 transitionSpec = {
-                    (fadeIn() + slideInHorizontally { it / 12 }) togetherWith
-                        (fadeOut() + slideOutHorizontally { -it / 12 })
+                    (fadeIn(tween(240)) + slideInHorizontally(tween(240)) { it / 14 }) togetherWith
+                        (fadeOut(tween(180)) + slideOutHorizontally(tween(180)) { -it / 14 })
                 },
                 label = "screenTransition",
                 modifier = Modifier.weight(1f)
@@ -242,7 +272,7 @@ private fun RepoStudioRoot(vm: StudioViewModel = viewModel()) {
                         onApplyMultiRebrand = vm::applyMultiRebrand,
                         onApplyBulkReplace = vm::applyBulkReplace,
                         onOpenFileInEditor = { path -> state.files.firstOrNull { it.path == path }?.let(vm::openFile) },
-                        onRequestAssetPreview = vm::loadAssetPreview,
+                        onRequestAssetPreview = { path -> vm.loadAssetPreview(path, forceRetry = false) },
                         onRollbackRebrand = vm::rollbackLastRebrand,
                         onReplaceAsset = { path ->
                             pendingReplacePath = path

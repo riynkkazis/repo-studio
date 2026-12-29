@@ -29,6 +29,9 @@ import androidx.compose.material.icons.rounded.CreateNewFolder
 import androidx.compose.material.icons.rounded.DeleteOutline
 import androidx.compose.material.icons.rounded.FolderZip
 import androidx.compose.material.icons.automirrored.rounded.InsertDriveFile
+import androidx.compose.material.icons.rounded.DataObject
+import androidx.compose.material.icons.rounded.Description
+import androidx.compose.material.icons.rounded.Image
 import androidx.compose.material.icons.rounded.SaveAlt
 import androidx.compose.material.icons.rounded.Search
 import androidx.compose.material.icons.rounded.SwapHoriz
@@ -115,14 +118,40 @@ fun HomeScreen(
             containerColor = StudioColors.Surface,
             title = { Text("Tambah File Baru", color = StudioColors.TextPrimary) },
             text = {
-                OutlinedTextField(
-                    value = newPathInput,
-                    onValueChange = { newPathInput = it },
-                    label = { Text("Path file (mis. app/src/NewFile.kt)", fontSize = 11.sp) },
-                    singleLine = true,
-                    colors = fieldColors,
-                    modifier = Modifier.fillMaxWidth()
-                )
+                Column(verticalArrangement = Arrangement.spacedBy(8.dp)) {
+                    OutlinedTextField(
+                        value = newPathInput,
+                        onValueChange = { newPathInput = it },
+                        label = { Text("Path file (mis. app/src/NewFile.kt)", fontSize = 11.sp) },
+                        singleLine = true,
+                        colors = fieldColors,
+                        modifier = Modifier.fillMaxWidth()
+                    )
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .horizontalScroll(rememberScrollState()),
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    ) {
+                        listOf(
+                            "Kotlin" to "app/src/main/java/NewFile.kt",
+                            "XML" to "app/src/main/res/drawable/new_shape.xml",
+                            "JSON" to "config/settings.json",
+                            "MD" to "docs/NOTES.md"
+                        ).forEach { (label, tpl) ->
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(999.dp))
+                                    .background(StudioColors.SurfaceElevated)
+                                    .border(1.dp, StudioColors.Border, RoundedCornerShape(999.dp))
+                                    .clickable { newPathInput = tpl }
+                                    .padding(horizontal = 10.dp, vertical = 5.dp)
+                            ) {
+                                Text(label, fontSize = 10.sp, fontWeight = FontWeight.SemiBold, color = StudioColors.Cyan)
+                            }
+                        }
+                    }
+                }
             },
             confirmButton = {
                 TextButton(onClick = {
@@ -394,29 +423,30 @@ fun HomeScreen(
                 Spacer(Modifier.height(8.dp))
 
                 val hasAnyToken = state.hasSavedToken || state.tokenInput.isNotBlank()
-                Row(
-                    modifier = Modifier
-                        .fillMaxWidth()
-                        .clip(RoundedCornerShape(12.dp))
-                        .background(Color(0xFF0E131E))
-                        .border(1.dp, if (hasAnyToken) StudioColors.Emerald.copy(alpha = 0.45f) else StudioColors.Border, RoundedCornerShape(12.dp))
-                        .clickable { showPatField = !showPatField }
-                        .padding(horizontal = 12.dp, vertical = 10.dp),
-                    horizontalArrangement = Arrangement.SpaceBetween,
-                    verticalAlignment = Alignment.CenterVertically
-                ) {
-                    Text(
-                        text = if (hasAnyToken) "Autentikasi GitHub terhubung" else "Atur Token GitHub (opsional)",
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.SemiBold,
-                        color = if (hasAnyToken) StudioColors.Emerald else StudioColors.TextMuted
-                    )
-                    Text(
-                        text = if (showPatField) "Sembunyikan" else if (hasAnyToken) "Ubah" else "Tambah",
-                        fontSize = 11.sp,
-                        fontWeight = FontWeight.Bold,
-                        color = StudioColors.Cyan
-                    )
+                if (!hasAnyToken) {
+                    Row(
+                        modifier = Modifier
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(12.dp))
+                            .background(Color(0xFF0E131E))
+                            .border(1.dp, StudioColors.Border, RoundedCornerShape(12.dp))
+                            .clickable { showPatField = !showPatField }
+                            .padding(horizontal = 12.dp, vertical = 9.dp),
+                        horizontalArrangement = Arrangement.SpaceBetween,
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text(
+                            text = "Token GitHub (opsional untuk commit / privat)",
+                            fontSize = 11.sp,
+                            color = StudioColors.TextMuted
+                        )
+                        Text(
+                            text = if (showPatField) "Tutup" else "Tambah",
+                            fontSize = 11.sp,
+                            fontWeight = FontWeight.Bold,
+                            color = StudioColors.Cyan
+                        )
+                    }
                 }
 
                 if (showPatField) {
@@ -602,8 +632,15 @@ fun HomeScreen(
                             .background(badgeColor.copy(alpha = 0.14f)),
                         contentAlignment = Alignment.Center
                     ) {
+                        val typeIcon = when {
+                            file.name.substringAfterLast('.', "").lowercase() in setOf("png", "jpg", "jpeg", "webp", "gif", "bmp", "svg") -> Icons.Rounded.Image
+                            file.language in setOf("Kotlin", "Java", "XML", "HTML", "JavaScript", "TypeScript") -> Icons.Rounded.Code
+                            file.language in setOf("JSON", "YAML", "TOML") -> Icons.Rounded.DataObject
+                            file.language in setOf("Markdown", "Text") -> Icons.Rounded.Description
+                            else -> Icons.AutoMirrored.Rounded.InsertDriveFile
+                        }
                         Icon(
-                            imageVector = Icons.AutoMirrored.Rounded.InsertDriveFile,
+                            imageVector = typeIcon,
                             contentDescription = null,
                             tint = badgeColor,
                             modifier = Modifier.size(16.dp)

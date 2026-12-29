@@ -61,7 +61,8 @@ data class StudioUiState(
     val userRepos: List<GitHubRepoMeta> = emptyList(),
     val showRepoPicker: Boolean = false,
     val isRefreshingActions: Boolean = false,
-    val loadingAssetPath: String? = null,
+    val loadingAssetPaths: Set<String> = emptySet(),
+    val failedAssetPaths: Map<String, String> = emptyMap(),
     val owner: String = "",
     val repoName: String = "",
     val activeBranch: String = "main",
@@ -948,37 +949,47 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         }
     }
 
-    fun loadAssetPreview(path: String) {
+    fun loadAssetPreview(path: String, forceRetry: Boolean = false) {
         if (uiState.source != ProjectSource.GITHUB) return
-        if (uiState.binaryEntries.containsKey(path) || uiState.buffers.containsKey(path)) return
-        if (uiState.loadingAssetPath == path) return
+        if (!forceRetry && (uiState.binaryEntries.containsKey(path) || uiState.buffers.containsKey(path))) return
+        if (path in uiState.loadingAssetPaths) return
 
         val token = resolveActiveToken()
         val owner = uiState.owner
         val repo = uiState.repoName
         val branch = uiState.activeBranch.ifBlank { "main" }
         val ext = path.substringAfterLast('.', "").lowercase()
-        val isTextAsset = ext in setOf("xml", "svg", "json")
+        val isTextAsset = ext in setOf("xml", "svg", "json", "kt", "kts", "java", "txt", "md")
+        val isBinaryImage = ext in setOf("png", "jpg", "jpeg", "webp", "gif", "bmp", "ico")
 
         viewModelScope.launch {
-            uiState = uiState.copy(loadingAssetPath = path)
+            uiState = uiState.copy(
+                loadingAssetPaths = uiState.loadingAssetPaths + path,
+                failedAssetPaths = uiState.failedAssetPaths - path
+            )
             try {
                 val bytes = githubApi.getFileContentBytes(owner, repo, branch, path, token)
-                if (isTextAsset || !GitBlobUtils.isBinaryContent(bytes)) {
+                if (bytes.isEmpty()) {
+                    throw IllegalStateException("File kosong (0 byte).")
+                }
+                if (isBinaryImage || (!isTextAsset && GitBlobUtils.isBinaryContent(bytes))) {
+                    uiState = uiState.copy(
+                        binaryEntries = uiState.binaryEntries + (path to bytes),
+                        loadingAssetPaths = uiState.loadingAssetPaths - path,
+                        failedAssetPaths = uiState.failedAssetPaths - path
+                    )
+                } else {
                     val text = String(bytes, Charsets.UTF_8)
                     uiState = uiState.copy(
                         buffers = uiState.buffers + (path to text),
-                        loadingAssetPath = if (uiState.loadingAssetPath == path) null else uiState.loadingAssetPath
-                    )
-                } else {
-                    uiState = uiState.copy(
-                        binaryEntries = uiState.binaryEntries + (path to bytes),
-                        loadingAssetPath = if (uiState.loadingAssetPath == path) null else uiState.loadingAssetPath
+                        loadingAssetPaths = uiState.loadingAssetPaths - path,
+                        failedAssetPaths = uiState.failedAssetPaths - path
                     )
                 }
-            } catch (_: Exception) {
+            } catch (e: Exception) {
                 uiState = uiState.copy(
-                    loadingAssetPath = if (uiState.loadingAssetPath == path) null else uiState.loadingAssetPath
+                    loadingAssetPaths = uiState.loadingAssetPaths - path,
+                    failedAssetPaths = uiState.failedAssetPaths + (path to (e.message ?: "Gagal memuat aset"))
                 )
             }
         }

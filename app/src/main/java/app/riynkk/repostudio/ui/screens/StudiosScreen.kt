@@ -35,6 +35,7 @@ import androidx.compose.material3.OutlinedTextFieldDefaults
 import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
@@ -375,6 +376,14 @@ private fun AssetsTab(
         }
 
         items(filtered, key = { it.path }) { asset ->
+            LaunchedEffect(asset.path) {
+                if (asset.sizeBytes in 1..2_000_000 &&
+                    !state.binaryEntries.containsKey(asset.path) &&
+                    !state.buffers.containsKey(asset.path)
+                ) {
+                    onRequestAssetPreview(asset.path)
+                }
+            }
             Row(
                 modifier = Modifier
                     .fillMaxWidth()
@@ -420,7 +429,9 @@ private fun AssetsTab(
             binaryBytes = state.binaryEntries[asset.path],
             textContent = textContent,
             references = refs,
-            isLoading = state.loadingAssetPath == asset.path,
+            isLoading = asset.path in state.loadingAssetPaths,
+            errorMessage = state.failedAssetPaths[asset.path],
+            onRetry = { onRequestAssetPreview(asset.path) },
             onDismiss = { previewAsset = null },
             onReplace = {
                 previewAsset = null

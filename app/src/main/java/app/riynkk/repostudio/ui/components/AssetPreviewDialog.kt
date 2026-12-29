@@ -90,6 +90,8 @@ fun AssetPreviewDialog(
     textContent: String?,
     references: List<String>,
     isLoading: Boolean = false,
+    errorMessage: String? = null,
+    onRetry: (() -> Unit)? = null,
     onDismiss: () -> Unit,
     onReplace: () -> Unit,
     onOpenInEditor: (() -> Unit)?
@@ -177,6 +179,32 @@ fun AssetPreviewDialog(
                             lineHeight = 14.sp
                         )
                     }
+                } else if (errorMessage != null && binaryBytes == null && textContent == null) {
+                    Column(
+                        modifier = Modifier
+                            .fillMaxSize()
+                            .padding(20.dp),
+                        horizontalAlignment = Alignment.CenterHorizontally,
+                        verticalArrangement = Arrangement.Center
+                    ) {
+                        Text(
+                            text = "Gagal memuat aset: $errorMessage",
+                            fontSize = 11.sp,
+                            color = StudioColors.Rose
+                        )
+                        if (onRetry != null) {
+                            Spacer(Modifier.height(10.dp))
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .background(StudioColors.Cyan)
+                                    .clickable(onClick = onRetry)
+                                    .padding(horizontal = 14.dp, vertical = 8.dp)
+                            ) {
+                                Text("Coba Lagi", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = StudioColors.DarkOnAccent)
+                            }
+                        }
+                    }
                 } else {
                     CheckerboardBackground(modifier = Modifier.fillMaxSize())
                     when (asset.kind) {
@@ -192,8 +220,9 @@ fun AssetPreviewDialog(
                         }
                         AssetKind.ANIMATION_XML -> {
                             val anim = remember(textContent) { textContent?.let { AssetEngine.parseAnimationPreview(it) } }
+                            val embeddedVec = remember(textContent) { textContent?.let { AssetEngine.parseVectorPreview(it) } }
                             if (anim != null) {
-                                AnimationXmlLivePreview(anim)
+                                AnimationXmlLivePreview(anim, embeddedVec)
                             } else {
                                 FallbackInfoPreview("File animasi XML")
                             }
@@ -471,7 +500,7 @@ private fun ShapeOrSplashPreview(shape: ShapePreviewData, isSplash: Boolean) {
 }
 
 @Composable
-private fun AnimationXmlLivePreview(anim: AnimationPreviewData) {
+private fun AnimationXmlLivePreview(anim: AnimationPreviewData, embeddedVector: VectorPreviewData? = null) {
     val transition = rememberInfiniteTransition(label = "xmlAnimPreview")
     val progress by transition.animateFloat(
         initialValue = 0f,
@@ -487,20 +516,30 @@ private fun AnimationXmlLivePreview(anim: AnimationPreviewData) {
     Column(horizontalAlignment = Alignment.CenterHorizontally, verticalArrangement = Arrangement.Center) {
         Box(
             modifier = Modifier
-                .size(84.dp)
+                .size(128.dp)
                 .graphicsLayer {
                     when (anim.animType) {
                         "translate" -> translationX = value
                     }
                 }
                 .rotate(if (anim.animType == "rotate") value else 0f)
-                .scale(if (anim.animType == "scale" || anim.animType == "animated-vector") value.coerceIn(0.2f, 2f) else 1f)
-                .alpha(if (anim.animType == "alpha" || anim.animType == "set") value.coerceIn(0.1f, 1f) else 1f)
-                .clip(RoundedCornerShape(22.dp))
-                .background(Brush.linearGradient(listOf(StudioColors.Cyan, StudioColors.Violet))),
+                .scale(if (anim.animType == "scale" || anim.animType == "animated-vector") value.coerceIn(0.25f, 1.8f) else 1f)
+                .alpha(if (anim.animType == "alpha" || anim.animType == "set") value.coerceIn(0.1f, 1f) else 1f),
             contentAlignment = Alignment.Center
         ) {
-            Icon(Icons.Rounded.Animation, null, tint = Color.White, modifier = Modifier.size(36.dp))
+            if (embeddedVector != null && embeddedVector.paths.isNotEmpty()) {
+                VectorXmlCanvasPreview(embeddedVector, modifier = Modifier.size(128.dp))
+            } else {
+                Box(
+                    modifier = Modifier
+                        .size(84.dp)
+                        .clip(RoundedCornerShape(22.dp))
+                        .background(Brush.linearGradient(listOf(StudioColors.Cyan, StudioColors.Violet))),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(Icons.Rounded.Animation, null, tint = Color.White, modifier = Modifier.size(36.dp))
+                }
+            }
         }
         Spacer(Modifier.height(14.dp))
         Text(anim.summary, fontSize = 11.sp, color = StudioColors.TextPrimary, fontWeight = FontWeight.Bold)

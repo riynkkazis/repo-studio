@@ -126,16 +126,17 @@ object AssetEngine {
     }
 
     fun classifyXmlFormat(lowerPath: String, xml: String): Pair<AssetKind, String> {
+        // Content-first classification: NEVER let filename ("splash") hide an <animated-vector> or <vector>
         return when {
-            lowerPath.contains("splash") -> AssetKind.SPLASH_XML to "SPLASH XML"
             xml.contains("<animated-vector") -> AssetKind.ANIMATION_XML to "ANIM VECTOR"
-            xml.contains("<objectAnimator") || xml.contains("<alpha") || xml.contains("<scale") ||
-                xml.contains("<rotate") || xml.contains("<translate") || lowerPath.contains("/anim") ->
-                AssetKind.ANIMATION_XML to "ANIM XML"
             xml.contains("<vector") -> AssetKind.VECTOR_XML to "VECTOR XML"
+            xml.contains("<objectAnimator") || xml.contains("<alpha") || xml.contains("<scale") ||
+                xml.contains("<rotate") || xml.contains("<translate") || lowerPath.contains("/anim/") || lowerPath.contains("/animator/") ->
+                AssetKind.ANIMATION_XML to "ANIM XML"
             xml.contains("<shape") -> AssetKind.SHAPE_XML to "SHAPE XML"
             xml.contains("<layer-list") || xml.contains("<adaptive-icon") || xml.contains("<selector") || xml.contains("<ripple") ->
-                AssetKind.SPLASH_XML to "DRAWABLE XML"
+                AssetKind.SPLASH_XML to if (lowerPath.contains("splash")) "SPLASH XML" else "DRAWABLE XML"
+            lowerPath.contains("splash") -> AssetKind.SPLASH_XML to "SPLASH XML"
             else -> AssetKind.XML_DRAWABLE to "XML"
         }
     }
@@ -148,9 +149,10 @@ object AssetEngine {
                 setFeature("http://apache.org/xml/features/disallow-doctype-decl", true)
             }
             val doc = dbf.newDocumentBuilder().parse(InputSource(StringReader(xml)))
-            val root = doc.documentElement
-            val vw = attr(root, "viewportWidth")?.toFloatOrNull() ?: 24f
-            val vh = attr(root, "viewportHeight")?.toFloatOrNull() ?: 24f
+            // Support <vector> embedded inside <animated-vector> / <aapt:attr>
+            val vectorNode = (doc.getElementsByTagName("vector").item(0) as? Element) ?: doc.documentElement
+            val vw = attr(vectorNode, "viewportWidth")?.toFloatOrNull() ?: 24f
+            val vh = attr(vectorNode, "viewportHeight")?.toFloatOrNull() ?: 24f
             val nodes = doc.getElementsByTagName("path")
             val paths = mutableListOf<VectorPathSpec>()
             for (i in 0 until nodes.length) {
@@ -204,6 +206,21 @@ object AssetEngine {
             }
             xml.contains("<translate") -> {
                 AnimationPreviewData("translate", duration, -24f, 24f, true, "Translate gerak (${duration}ms)")
+            }
+            xml.contains("<objectAnimator") -> {
+                val prop = Regex("""android:propertyName="([^"]+)""").find(xml)?.groupValues?.get(1) ?: "scaleX"
+                val from = Regex("""android:valueFrom="([-0-9.]+)""").find(xml)?.groupValues?.get(1)?.toFloatOrNull()
+                val to = Regex("""android:valueTo="([-0-9.]+)""").find(xml)?.groupValues?.get(1)?.toFloatOrNull()
+                val type = when {
+                    prop.contains("rotat", ignoreCase = true) -> "rotate"
+                    prop.contains("alpha", ignoreCase = true) -> "alpha"
+                    prop.contains("translat", ignoreCase = true) -> "translate"
+                    prop.contains("scale", ignoreCase = true) -> "scale"
+                    else -> "animated-vector"
+                }
+                val f = from ?: if (type == "rotate") 0f else if (type == "alpha") 0.2f else if (type == "translate") -20f else 0.78f
+                val t = to ?: if (type == "rotate") 360f else if (type == "alpha") 1.0f else if (type == "translate") 20f else 1.08f
+                AnimationPreviewData(type, duration, f, t, true, "AVD $prop: $f → $t (${duration}ms)")
             }
             xml.contains("<animated-vector") -> {
                 AnimationPreviewData("animated-vector", duration, 0.85f, 1.1f, true, "Animated Vector Drawable (${duration}ms)")

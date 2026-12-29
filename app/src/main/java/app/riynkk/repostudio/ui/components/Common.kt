@@ -32,6 +32,8 @@ import androidx.compose.material.icons.rounded.Source
 import androidx.compose.material3.Icon
 import androidx.compose.material3.Text
 import androidx.compose.runtime.Composable
+import androidx.compose.runtime.LaunchedEffect
+import kotlinx.coroutines.delay
 import androidx.compose.runtime.getValue
 import androidx.compose.ui.Alignment
 import androidx.compose.ui.Modifier
@@ -203,6 +205,13 @@ fun StatusToastBanner(
     val visible = !statusMessage.isNullOrBlank() || !errorMessage.isNullOrBlank()
     val isError = !errorMessage.isNullOrBlank()
     val message = if (isError) errorMessage.orEmpty() else statusMessage.orEmpty()
+
+    LaunchedEffect(statusMessage, errorMessage) {
+        if (visible) {
+            delay(if (isError) 6_000L else 3_000L)
+            onDismiss()
+        }
+    }
 
     AnimatedVisibility(
         visible = visible,

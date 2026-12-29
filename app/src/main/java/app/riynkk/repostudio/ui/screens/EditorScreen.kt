@@ -40,7 +40,13 @@ import androidx.compose.material3.Text
 import androidx.compose.material3.TextButton
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.getValue
+import androidx.compose.material.icons.rounded.KeyboardArrowDown
+import androidx.compose.material.icons.rounded.KeyboardArrowUp
+import androidx.compose.runtime.LaunchedEffect
+import androidx.compose.runtime.mutableIntStateOf
 import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.rememberCoroutineScope
+import kotlinx.coroutines.launch
 import androidx.compose.runtime.remember
 import androidx.compose.runtime.setValue
 import androidx.compose.ui.Alignment
@@ -54,7 +60,9 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
 import app.riynkk.repostudio.data.SyntaxHighlighter
+import app.riynkk.repostudio.data.KtAnimationEngine
 import app.riynkk.repostudio.ui.components.GlassCard
+import app.riynkk.repostudio.ui.components.KtAnimationPreviewPanel
 import app.riynkk.repostudio.ui.components.GradientActionButton
 import app.riynkk.repostudio.ui.theme.StudioColors
 import app.riynkk.repostudio.viewmodel.StudioUiState
@@ -82,6 +90,9 @@ fun EditorScreen(
     onGoHome: () -> Unit
 ) {
     var confirmDelete by remember { mutableStateOf(false) }
+    var showReplaceRow by remember { mutableStateOf(false) }
+    var activeMatchIndex by remember { mutableIntStateOf(0) }
+    val scrollScope = rememberCoroutineScope()
 
     val activePath = state.activeFilePath
     if (activePath == null) {
@@ -135,6 +146,40 @@ fun EditorScreen(
     val lineCount = content.count { it == '\n' } + 1
     val dirty = state.isActiveFileDirty
     val activeMeta = state.files.find { it.path == activePath }
+    val vScroll = rememberScrollState()
+    val hScroll = rememberScrollState()
+    val findComputation = remember(content, state.findQuery, state.useRegex) {
+        val q = state.findQuery
+        if (q.isEmpty()) {
+            emptyList<IntRange>() to false
+        } else {
+            try {
+                val regex = if (state.useRegex) {
+                    Regex(q, RegexOption.IGNORE_CASE)
+                } else {
+                    Regex(Regex.escape(q), RegexOption.IGNORE_CASE)
+                }
+                regex.findAll(content).map { it.range }.take(500).toList() to false
+            } catch (_: Exception) {
+                emptyList<IntRange>() to true
+            }
+        }
+    }
+    val findMatches = findComputation.first
+    val regexInvalid = findComputation.second
+    LaunchedEffect(findMatches.size, state.findQuery) {
+        activeMatchIndex = 0
+    }
+    fun jumpToMatch(index: Int) {
+        if (findMatches.isEmpty()) return
+        val wrapped = ((index % findMatches.size) + findMatches.size) % findMatches.size
+        activeMatchIndex = wrapped
+        val matchStart = findMatches[wrapped].first.coerceIn(0, content.length)
+        val matchedLine = content.substring(0, matchStart).count { it == '\n' }
+        val ratio = (matchedLine.toFloat() / lineCount.coerceAtLeast(1).toFloat()).coerceIn(0f, 1f)
+        val target = (vScroll.maxValue * ratio).toInt()
+        scrollScope.launch { vScroll.animateScrollTo(target) }
+    }
 
     Column(
         modifier = Modifier
@@ -306,7 +351,7 @@ fun EditorScreen(
                     OutlinedTextField(
                         value = state.findQuery,
                         onValueChange = onFindQueryChange,
-                        placeholder = { Text("Cari...", fontSize = 11.sp) },
+                        placeholder = { Text("Cari teks atau regex...", fontSize = 11.sp) },
                         singleLine = true,
                         colors = fieldColors,
                         shape = RoundedCornerShape(10.dp),
@@ -330,34 +375,120 @@ fun EditorScreen(
                     }
                 }
                 Row(
+                    modifier = Modifier.fillMaxWidth(),
                     verticalAlignment = Alignment.CenterVertically,
-                    horizontalArrangement = Arrangement.spacedBy(6.dp)
+                    horizontalArrangement = Arrangement.SpaceBetween
                 ) {
-                    OutlinedTextField(
-                        value = state.replaceQuery,
-                        onValueChange = onReplaceQueryChange,
-                        placeholder = { Text("Ganti dengan...", fontSize = 11.sp) },
-                        singleLine = true,
-                        colors = fieldColors,
-                        shape = RoundedCornerShape(10.dp),
-                        modifier = Modifier.weight(1f)
+                    val statusLabel = when {
+                        state.findQuery.isEmpty() -> "Ketik kata kunci untuk mencari"
+                        regexInvalid -> "Regex tidak valid"
+                        findMatches.isEmpty() -> "0 hasil ditemukan"
+                        else -> "${activeMatchIndex + 1} / ${findMatches.size} hasil"
+                    }
+                    val statusColor = when {
+                        regexInvalid -> StudioColors.Rose
+                        findMatches.isNotEmpty() -> StudioColors.Emerald
+                        else -> StudioColors.TextMuted
+                    }
+                    Text(
+                        text = statusLabel,
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.SemiBold,
+                        color = statusColor
                     )
-                    Box(
+                    Row(verticalAlignment = Alignment.CenterVertically, horizontalArrangement = Arrangement.spacedBy(4.dp)) {
+                        IconButton(
+                            onClick = { jumpToMatch(activeMatchIndex - 1) },
+                            enabled = findMatches.isNotEmpty(),
+                            modifier = Modifier.size(30.dp)
+                        ) {
+                            Icon(
+                                Icons.Rounded.KeyboardArrowUp,
+                                "Hasil sebelumnya",
+                                tint = if (findMatches.isNotEmpty()) StudioColors.Cyan else StudioColors.TextDim,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                        IconButton(
+                            onClick = { jumpToMatch(activeMatchIndex + 1) },
+                            enabled = findMatches.isNotEmpty(),
+                            modifier = Modifier.size(30.dp)
+                        ) {
+                            Icon(
+                                Icons.Rounded.KeyboardArrowDown,
+                                "Hasil berikutnya",
+                                tint = if (findMatches.isNotEmpty()) StudioColors.Cyan else StudioColors.TextDim,
+                                modifier = Modifier.size(18.dp)
+                            )
+                        }
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(8.dp))
+                                .background(if (showReplaceRow) Color(0x3338BDF8) else StudioColors.SurfaceElevated)
+                                .border(1.dp, if (showReplaceRow) StudioColors.Cyan else StudioColors.Border, RoundedCornerShape(8.dp))
+                                .clickable { showReplaceRow = !showReplaceRow }
+                                .padding(horizontal = 8.dp, vertical = 5.dp)
+                        ) {
+                            Text(
+                                text = if (showReplaceRow) "Tutup Ganti" else "Ganti",
+                                fontSize = 10.sp,
+                                fontWeight = FontWeight.Bold,
+                                color = if (showReplaceRow) StudioColors.Cyan else StudioColors.TextMuted
+                            )
+                        }
+                    }
+                }
+                if (findMatches.isNotEmpty() && !regexInvalid) {
+                    val safeIdx = activeMatchIndex.coerceIn(0, findMatches.lastIndex)
+                    val mStart = findMatches[safeIdx].first.coerceIn(0, content.length)
+                    val lineIdx = content.substring(0, mStart).count { it == '\n' } + 1
+                    val lineStart = content.lastIndexOf('\n', (mStart - 1).coerceAtLeast(0)).let { if (it == -1) 0 else it + 1 }
+                    val lineEnd = content.indexOf('\n', mStart).let { if (it == -1) content.length else it }
+                    val snippet = content.substring(lineStart, lineEnd).trim().take(80)
+                    Text(
+                        text = "Baris $lineIdx: $snippet",
+                        fontSize = 10.sp,
+                        fontFamily = FontFamily.Monospace,
+                        color = StudioColors.Cyan,
+                        maxLines = 1,
                         modifier = Modifier
-                            .clip(RoundedCornerShape(10.dp))
-                            .background(StudioColors.Cyan)
-                            .clickable(onClick = onApplyReplace)
-                            .padding(horizontal = 14.dp, vertical = 14.dp)
+                            .fillMaxWidth()
+                            .clip(RoundedCornerShape(8.dp))
+                            .background(Color(0xFF0A0D14))
+                            .clickable { jumpToMatch(safeIdx) }
+                            .padding(horizontal = 8.dp, vertical = 5.dp)
+                    )
+                }
+                if (showReplaceRow) {
+                    Row(
+                        verticalAlignment = Alignment.CenterVertically,
+                        horizontalArrangement = Arrangement.spacedBy(6.dp)
                     ) {
-                        Text("Ganti", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = StudioColors.DarkOnAccent)
+                        OutlinedTextField(
+                            value = state.replaceQuery,
+                            onValueChange = onReplaceQueryChange,
+                            placeholder = { Text("Ganti dengan...", fontSize = 11.sp) },
+                            singleLine = true,
+                            colors = fieldColors,
+                            shape = RoundedCornerShape(10.dp),
+                            modifier = Modifier.weight(1f)
+                        )
+                        Box(
+                            modifier = Modifier
+                                .clip(RoundedCornerShape(10.dp))
+                                .background(StudioColors.Cyan)
+                                .clickable(onClick = onApplyReplace)
+                                .padding(horizontal = 14.dp, vertical = 14.dp)
+                        ) {
+                            Text("Terapkan", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = StudioColors.DarkOnAccent)
+                        }
                     }
                 }
             }
         }
 
         // Main Code Editor / Preview Surface
-        val vScroll = rememberScrollState()
-        val hScroll = rememberScrollState()
+
         Column(
             modifier = Modifier
                 .weight(1f)
@@ -381,6 +512,15 @@ fun EditorScreen(
                         fontFamily = FontFamily.Monospace,
                         color = StudioColors.Violet
                     )
+                    val ktAnims = remember(activePath, content) {
+                        if (activePath.endsWith(".kt", ignoreCase = true)) {
+                            KtAnimationEngine.analyze(content)
+                        } else emptyList()
+                    }
+                    if (ktAnims.isNotEmpty()) {
+                        Spacer(Modifier.height(8.dp))
+                        KtAnimationPreviewPanel(specs = ktAnims)
+                    }
                     Spacer(Modifier.height(8.dp))
                     Text(
                         text = SyntaxHighlighter.highlight(content, activeMeta?.language ?: "Text"),

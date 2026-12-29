@@ -202,12 +202,29 @@ class GitHubApi {
         path: String,
         token: String
     ): ByteArray = withContext(Dispatchers.IO) {
-        val encodedPath = path.split('/').joinToString("/") { URLEncoder.encode(it, "UTF-8") }
-        val encodedRef = URLEncoder.encode(branch, "UTF-8")
+        val encodedPath = path.split('/').joinToString("/") {
+            URLEncoder.encode(it, "UTF-8").replace("+", "%20")
+        }
+        val encodedRef = URLEncoder.encode(branch, "UTF-8").replace("+", "%20")
         val body = request("GET", "/repos/$owner/$repo/contents/$encodedPath?ref=$encodedRef", token)
         val json = parseJsonObject(body, "isi file")
         val rawBase64 = json.optString("content", "").replace("\n", "").replace("\r", "")
-        Base64.decode(rawBase64, Base64.DEFAULT)
+        if (rawBase64.isNotBlank()) {
+            val decoded = Base64.decode(rawBase64, Base64.DEFAULT)
+            if (decoded.isNotEmpty()) return@withContext decoded
+        }
+        // Fallback for files > 1 MB or encoding="none" via Git Blobs API
+        val sha = json.optString("sha", "")
+        if (sha.isNotBlank()) {
+            val blobBody = request("GET", "/repos/$owner/$repo/git/blobs/$sha", token)
+            val blobJson = parseJsonObject(blobBody, "blob file")
+            val blobBase64 = blobJson.optString("content", "").replace("\n", "").replace("\r", "")
+            if (blobBase64.isNotBlank()) {
+                val decoded = Base64.decode(blobBase64, Base64.DEFAULT)
+                if (decoded.isNotEmpty()) return@withContext decoded
+            }
+        }
+        throw IllegalStateException("Isi file kosong atau tidak tersedia dari GitHub ($path)")
     }
 
     suspend fun getFileContent(owner: String, repo: String, branch: String, path: String, token: String): String {
