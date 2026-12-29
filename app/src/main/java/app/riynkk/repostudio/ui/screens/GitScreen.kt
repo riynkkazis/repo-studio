@@ -20,6 +20,13 @@ import androidx.compose.foundation.lazy.LazyColumn
 import androidx.compose.foundation.lazy.items
 import androidx.compose.foundation.rememberScrollState
 import androidx.compose.foundation.shape.RoundedCornerShape
+import android.widget.Toast
+import androidx.compose.material.icons.rounded.ContentCopy
+import androidx.compose.material.icons.automirrored.rounded.OpenInNew
+import androidx.compose.ui.platform.LocalClipboardManager
+import androidx.compose.ui.platform.LocalContext
+import androidx.compose.ui.platform.LocalUriHandler
+import androidx.compose.ui.text.AnnotatedString
 import androidx.compose.material.icons.Icons
 import androidx.compose.material.icons.rounded.Close
 import androidx.compose.material.icons.rounded.CloudUpload
@@ -391,8 +398,11 @@ fun GitScreen(
                     }
 
                     if (state.workflowRuns.isNotEmpty()) {
+                        val uriHandler = LocalUriHandler.current
+                        val clipboard = LocalClipboardManager.current
+                        val ctx = LocalContext.current
                         Spacer(Modifier.height(10.dp))
-                        Text("Run Terbaru", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = StudioColors.TextMuted)
+                        Text("Run Terbaru (ketuk untuk buka / salin URL)", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = StudioColors.TextMuted)
                         Spacer(Modifier.height(4.dp))
                         state.workflowRuns.forEach { run ->
                             val statusColor = when (run.conclusion ?: run.status) {
@@ -403,11 +413,40 @@ fun GitScreen(
                             Row(
                                 modifier = Modifier
                                     .fillMaxWidth()
-                                    .padding(vertical = 3.dp),
-                                horizontalArrangement = Arrangement.SpaceBetween
+                                    .clip(RoundedCornerShape(10.dp))
+                                    .clickable(enabled = run.htmlUrl.isNotBlank()) {
+                                        runCatching { uriHandler.openUri(run.htmlUrl) }
+                                            .onFailure {
+                                                clipboard.setText(AnnotatedString(run.htmlUrl))
+                                                Toast.makeText(ctx, "URL disalin ke clipboard", Toast.LENGTH_SHORT).show()
+                                            }
+                                    }
+                                    .padding(vertical = 5.dp, horizontal = 4.dp),
+                                verticalAlignment = Alignment.CenterVertically
                             ) {
                                 Text("${run.name} (${run.branch})", fontSize = 11.sp, color = StudioColors.TextPrimary, modifier = Modifier.weight(1f))
                                 Text(run.conclusion ?: run.status, fontSize = 11.sp, fontFamily = FontFamily.Monospace, fontWeight = FontWeight.Bold, color = statusColor)
+                                if (run.htmlUrl.isNotBlank()) {
+                                    Spacer(Modifier.width(6.dp))
+                                    Icon(
+                                        Icons.Rounded.ContentCopy,
+                                        contentDescription = "Salin URL run",
+                                        tint = StudioColors.TextMuted,
+                                        modifier = Modifier
+                                            .size(16.dp)
+                                            .clickable {
+                                                clipboard.setText(AnnotatedString(run.htmlUrl))
+                                                Toast.makeText(ctx, "URL run disalin", Toast.LENGTH_SHORT).show()
+                                            }
+                                    )
+                                    Spacer(Modifier.width(6.dp))
+                                    Icon(
+                                        Icons.AutoMirrored.Rounded.OpenInNew,
+                                        contentDescription = "Buka run di browser",
+                                        tint = StudioColors.Cyan,
+                                        modifier = Modifier.size(16.dp)
+                                    )
+                                }
                             }
                         }
                     }

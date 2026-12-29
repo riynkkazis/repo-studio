@@ -11,6 +11,8 @@ import app.riynkk.repostudio.data.AppIdentityEngine
 import app.riynkk.repostudio.data.AppIdentityInfo
 import app.riynkk.repostudio.data.AppScreen
 import app.riynkk.repostudio.data.AppearanceEngine
+import app.riynkk.repostudio.data.BulkReplacePlan
+import app.riynkk.repostudio.data.MultiRebrandPlan
 import app.riynkk.repostudio.data.LanguageEngine
 import app.riynkk.repostudio.data.RebrandPlan
 import app.riynkk.repostudio.data.StudioTab
@@ -1046,7 +1048,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                 path = change.path,
                 oldContent = change.oldContent,
                 newContent = change.newContent,
-                diffLines = DiffEngine.computeDiff(change.oldContent, change.newContent)
+                diffLines = DiffUtils.computeCompactDiff(change.oldContent, change.newContent)
             )
         }
 
@@ -1090,7 +1092,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
                 path = m.path,
                 oldContent = m.oldContent,
                 newContent = m.newContent,
-                diffLines = DiffEngine.computeDiff(m.oldContent, m.newContent)
+                diffLines = DiffUtils.computeCompactDiff(m.oldContent, m.newContent)
             )
         }
         uiState = uiState.copy(

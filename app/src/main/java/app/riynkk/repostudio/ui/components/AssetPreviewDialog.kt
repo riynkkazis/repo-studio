@@ -231,7 +231,7 @@ fun AssetPreviewDialog(
                 Text(
                     "Direferensikan di ${references.size} file: ${references.take(3).joinToString { it.substringAfterLast('/') }}",
                     fontSize = 10.sp,
-                    color = StudioColors.Mint,
+                    color = StudioColors.Emerald,
                     maxLines = 2,
                     overflow = TextOverflow.Ellipsis
                 )

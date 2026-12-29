@@ -238,7 +238,7 @@ private fun RepoStudioRoot(vm: StudioViewModel = viewModel()) {
                         onApplyRebrand = vm::applyRebrand,
                         onApplyMultiRebrand = vm::applyMultiRebrand,
                         onApplyBulkReplace = vm::applyBulkReplace,
-                        onOpenFileInEditor = vm::openFile,
+                        onOpenFileInEditor = { path -> state.files.firstOrNull { it.path == path }?.let(vm::openFile) },
                         onRollbackRebrand = vm::rollbackLastRebrand,
                         onReplaceAsset = { path ->
                             pendingReplacePath = path

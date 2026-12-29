@@ -395,7 +395,7 @@ private fun AssetsTab(
                     Text(asset.path, fontSize = 9.sp, color = StudioColors.TextDim, maxLines = 1, overflow = TextOverflow.Ellipsis)
                 }
                 IconButton(onClick = { previewAsset = asset }, modifier = Modifier.size(32.dp)) {
-                    Icon(Icons.Rounded.Visibility, "Pratinjau aset", tint = StudioColors.Mint, modifier = Modifier.size(16.dp))
+                    Icon(Icons.Rounded.Visibility, "Pratinjau aset", tint = StudioColors.Emerald, modifier = Modifier.size(16.dp))
                 }
                 IconButton(onClick = { onReplace(asset.path) }, modifier = Modifier.size(32.dp)) {
                     Icon(Icons.Rounded.SwapHoriz, "Ganti aset", tint = StudioColors.Cyan, modifier = Modifier.size(16.dp))
@@ -881,7 +881,7 @@ private fun MultiMappingRebrandCard(
                     "Pratinjau: ${plan.textChanges.size} file teks berubah, ${plan.renames.size} path di-rename.",
                     fontSize = 11.sp,
                     fontWeight = FontWeight.Bold,
-                    color = StudioColors.Mint
+                    color = StudioColors.Emerald
                 )
                 plan.renames.take(5).forEach { r ->
                     Text("R ${r.oldPath} → ${r.newPath}", fontSize = 9.sp, fontFamily = FontFamily.Monospace, color = StudioColors.Amber, maxLines = 1, overflow = TextOverflow.Ellipsis)
@@ -979,7 +979,7 @@ private fun UrlsAndBulkTextTab(
                         "${plan.totalOccurrences} kecocokan di ${plan.matches.size} file.",
                         fontSize = 11.sp,
                         fontWeight = FontWeight.Bold,
-                        color = if (plan.totalOccurrences > 0) StudioColors.Mint else StudioColors.Amber
+                        color = if (plan.totalOccurrences > 0) StudioColors.Emerald else StudioColors.Amber
                     )
                     plan.matches.take(8).forEach { m ->
                         Text("• ${m.path} (${m.matchCount}×)", fontSize = 10.sp, fontFamily = FontFamily.Monospace, color = StudioColors.TextPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
