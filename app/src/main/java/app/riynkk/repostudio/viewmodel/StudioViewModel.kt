@@ -1040,7 +1040,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         val nextBuffers = uiState.buffers.toMutableMap()
         val nextBinary = uiState.binaryEntries.toMutableMap()
         val nextFiles = uiState.files.toMutableList()
-        val stagedMap = uiState.stagedChanges.associateBy { it.path }.toMutableMap()
+        val stagedMap = uiState.stagedChanges.toMutableMap()
 
         for (change in plan.textChanges) {
             nextBuffers[change.path] = change.newContent
@@ -1074,7 +1074,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
             buffers = nextBuffers,
             binaryEntries = nextBinary,
             files = nextFiles.sortedBy { it.path.lowercase() },
-            stagedChanges = stagedMap.values.sortedBy { it.path },
+            stagedChanges = stagedMap,
             statusMessage = "Rebranding masuk antrean: ${plan.textChanges.size} file teks, ${plan.renames.size} rename."
         )
     }
@@ -1085,7 +1085,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
             return
         }
         val nextBuffers = uiState.buffers.toMutableMap()
-        val stagedMap = uiState.stagedChanges.associateBy { it.path }.toMutableMap()
+        val stagedMap = uiState.stagedChanges.toMutableMap()
         for (m in plan.matches) {
             nextBuffers[m.path] = m.newContent
             stagedMap[m.path] = StagedChange(
@@ -1097,7 +1097,7 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         }
         uiState = uiState.copy(
             buffers = nextBuffers,
-            stagedChanges = stagedMap.values.sortedBy { it.path },
+            stagedChanges = stagedMap,
             statusMessage = "Penggantian massal diterapkan pada ${plan.matches.size} file (${plan.totalOccurrences} kecocokan)."
         )
     }
