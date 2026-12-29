@@ -9,10 +9,12 @@ enum class AppScreen(val label: String) {
 }
 
 enum class StudioTab(val label: String) {
+    CATEGORIES("Kategori"),
     IDENTITY("Identitas"),
     ASSETS("Aset"),
     APPEARANCE("Tampilan"),
-    LANGUAGE("Bahasa")
+    LANGUAGE("Bahasa"),
+    URLS("URL & Teks")
 }
 
 enum class ProjectSource {

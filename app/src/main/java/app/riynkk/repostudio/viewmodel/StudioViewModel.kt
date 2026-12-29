@@ -1029,6 +1029,77 @@ class StudioViewModel(application: Application) : AndroidViewModel(application) 
         )
     }
 
+
+    fun applyMultiRebrand(plan: MultiRebrandPlan) {
+        if (plan.textChanges.isEmpty() && plan.renames.isEmpty()) {
+            uiState = uiState.copy(errorMessage = "Tidak ada perubahan rebranding untuk dimasukkan ke antrean.")
+            return
+        }
+        val nextBuffers = uiState.buffers.toMutableMap()
+        val nextBinary = uiState.binaryEntries.toMutableMap()
+        val nextFiles = uiState.files.toMutableList()
+        val stagedMap = uiState.stagedChanges.associateBy { it.path }.toMutableMap()
+
+        for (change in plan.textChanges) {
+            nextBuffers[change.path] = change.newContent
+            stagedMap[change.path] = StagedChange(
+                path = change.path,
+                oldContent = change.oldContent,
+                newContent = change.newContent,
+                diffLines = DiffEngine.computeDiff(change.oldContent, change.newContent)
+            )
+        }
+
+        for (rename in plan.renames) {
+            val textContent = nextBuffers.remove(rename.oldPath)
+            val binContent = nextBinary.remove(rename.oldPath)
+            if (textContent != null) {
+                nextBuffers[rename.newPath] = textContent
+                stagedMap[rename.oldPath] = StagedChange(rename.oldPath, textContent, "", emptyList(), isDeleted = true)
+                stagedMap[rename.newPath] = StagedChange(rename.newPath, "", textContent, emptyList())
+            } else if (binContent != null) {
+                nextBinary[rename.newPath] = binContent
+                stagedMap[rename.oldPath] = StagedChange(rename.oldPath, "", "", emptyList(), isDeleted = true, isBinary = true)
+                stagedMap[rename.newPath] = StagedChange(rename.newPath, "", "", emptyList(), isBinary = true, binaryBytes = binContent)
+            }
+            val idx = nextFiles.indexOfFirst { it.path == rename.oldPath }
+            if (idx != -1) {
+                nextFiles[idx] = nextFiles[idx].copy(path = rename.newPath)
+            }
+        }
+
+        uiState = uiState.copy(
+            buffers = nextBuffers,
+            binaryEntries = nextBinary,
+            files = nextFiles.sortedBy { it.path.lowercase() },
+            stagedChanges = stagedMap.values.sortedBy { it.path },
+            statusMessage = "Rebranding masuk antrean: ${plan.textChanges.size} file teks, ${plan.renames.size} rename."
+        )
+    }
+
+    fun applyBulkReplace(plan: BulkReplacePlan) {
+        if (plan.matches.isEmpty()) {
+            uiState = uiState.copy(errorMessage = "Tidak ada kecocokan untuk diterapkan.")
+            return
+        }
+        val nextBuffers = uiState.buffers.toMutableMap()
+        val stagedMap = uiState.stagedChanges.associateBy { it.path }.toMutableMap()
+        for (m in plan.matches) {
+            nextBuffers[m.path] = m.newContent
+            stagedMap[m.path] = StagedChange(
+                path = m.path,
+                oldContent = m.oldContent,
+                newContent = m.newContent,
+                diffLines = DiffEngine.computeDiff(m.oldContent, m.newContent)
+            )
+        }
+        uiState = uiState.copy(
+            buffers = nextBuffers,
+            stagedChanges = stagedMap.values.sortedBy { it.path },
+            statusMessage = "Penggantian massal diterapkan pada ${plan.matches.size} file (${plan.totalOccurrences} kecocokan)."
+        )
+    }
+
     fun rollbackLastRebrand() {
         if (uiState.lastRebrandSnapshot.isEmpty()) return
         val nextBuffers = uiState.buffers.toMutableMap()

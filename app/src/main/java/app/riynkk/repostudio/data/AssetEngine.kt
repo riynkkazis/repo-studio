@@ -1,8 +1,52 @@
 package app.riynkk.repostudio.data
 
+import org.w3c.dom.Element
+import org.xml.sax.InputSource
+import java.io.StringReader
+import javax.xml.parsers.DocumentBuilderFactory
+
+enum class AssetKind {
+    PNG, JPEG, WEBP, GIF, SVG,
+    VECTOR_XML, ANIMATION_XML, SPLASH_XML, SHAPE_XML, XML_DRAWABLE,
+    LOTTIE_JSON, OTHER
+}
+
+data class VectorPathSpec(
+    val pathData: String,
+    val fillColorHex: String?,
+    val strokeColorHex: String?,
+    val strokeWidth: Float
+)
+
+data class VectorPreviewData(
+    val viewportWidth: Float,
+    val viewportHeight: Float,
+    val paths: List<VectorPathSpec>
+)
+
+data class ShapePreviewData(
+    val solidColorHex: String?,
+    val startColorHex: String?,
+    val endColorHex: String?,
+    val strokeColorHex: String?,
+    val strokeWidthDp: Float,
+    val cornerRadiusDp: Float,
+    val isOval: Boolean
+)
+
+data class AnimationPreviewData(
+    val animType: String, // alpha, scale, rotate, translate, set, animated-vector
+    val durationMs: Int,
+    val fromValue: Float,
+    val toValue: Float,
+    val repeatInfinite: Boolean,
+    val summary: String
+)
+
 data class AssetItem(
     val path: String,
     val format: String,
+    val kind: AssetKind,
     val sizeBytes: Long,
     val widthPx: Int? = null,
     val heightPx: Int? = null,
@@ -17,15 +61,39 @@ object AssetEngine {
 
     private val ASSET_EXTS = setOf("png", "jpg", "jpeg", "webp", "gif", "svg")
 
-    fun listAssets(files: List<RepoFile>, binaryEntries: Map<String, ByteArray>): List<AssetItem> {
+    fun listAssets(
+        files: List<RepoFile>,
+        binaryEntries: Map<String, ByteArray>,
+        textContents: Map<String, String> = emptyMap()
+    ): List<AssetItem> {
         return files.mapNotNull { file ->
             val ext = file.extension
-            val inDrawable = file.path.contains("/drawable") || file.path.contains("/mipmap")
-            val isAsset = ext in ASSET_EXTS || (inDrawable && ext == "xml")
+            val p = file.path.lowercase()
+            val inDrawable = p.contains("/drawable") || p.contains("/mipmap")
+            val inAnim = p.contains("/anim/") || p.contains("/animator/")
+            val text = textContents[file.path]
+            val isLottie = ext == "json" && text != null && text.contains("\"layers\"") && text.contains("\"v\"")
+            val isAsset = ext in ASSET_EXTS || ((inDrawable || inAnim) && ext == "xml") || isLottie
             if (!isAsset) return@mapNotNull null
 
             val bytes = binaryEntries[file.path]
-            val format = if (bytes != null) detectFormat(bytes, ext) else ext.uppercase()
+            val format = when {
+                isLottie -> "LOTTIE JSON"
+                bytes != null -> detectFormat(bytes, ext)
+                ext == "xml" && text != null -> classifyXmlFormat(p, text).second
+                else -> ext.uppercase()
+            }
+            val kind = when {
+                isLottie -> AssetKind.LOTTIE_JSON
+                format == "PNG" -> AssetKind.PNG
+                format == "JPEG" -> AssetKind.JPEG
+                format == "WEBP" -> AssetKind.WEBP
+                format == "GIF" -> AssetKind.GIF
+                format == "SVG" -> AssetKind.SVG
+                ext == "xml" && text != null -> classifyXmlFormat(p, text).first
+                ext == "xml" -> AssetKind.XML_DRAWABLE
+                else -> AssetKind.OTHER
+            }
             val dims = if (bytes != null) readImageDimensions(bytes) else null
             val warning = if (format == "SVG") {
                 "SVG tidak dapat dipakai langsung sebagai Android drawable; konversi ke Vector Drawable XML dulu."
@@ -34,6 +102,7 @@ object AssetEngine {
             AssetItem(
                 path = file.path,
                 format = format,
+                kind = kind,
                 sizeBytes = bytes?.size?.toLong() ?: file.size,
                 widthPx = dims?.first,
                 heightPx = dims?.second,
@@ -43,10 +112,98 @@ object AssetEngine {
         }.sortedBy { it.path.lowercase() }
     }
 
-    /**
-     * Checks XML and Kotlin/Java sources for resource references to the asset
-     * (e.g. R.drawable.icon, @drawable/icon, R.mipmap.ic_launcher, @mipmap/ic_launcher).
-     */
+    fun classifyXmlFormat(lowerPath: String, xml: String): Pair<AssetKind, String> {
+        return when {
+            lowerPath.contains("splash") -> AssetKind.SPLASH_XML to "SPLASH XML"
+            xml.contains("<animated-vector") -> AssetKind.ANIMATION_XML to "ANIM VECTOR"
+            xml.contains("<objectAnimator") || xml.contains("<alpha") || xml.contains("<scale") ||
+                xml.contains("<rotate") || xml.contains("<translate") || lowerPath.contains("/anim") ->
+                AssetKind.ANIMATION_XML to "ANIM XML"
+            xml.contains("<vector") -> AssetKind.VECTOR_XML to "VECTOR XML"
+            xml.contains("<shape") -> AssetKind.SHAPE_XML to "SHAPE XML"
+            xml.contains("<layer-list") || xml.contains("<adaptive-icon") || xml.contains("<selector") || xml.contains("<ripple") ->
+                AssetKind.SPLASH_XML to "DRAWABLE XML"
+            else -> AssetKind.XML_DRAWABLE to "XML"
+        }
+    }
+
+    fun parseVectorPreview(xml: String): VectorPreviewData? {
+        if (!xml.contains("<vector")) return null
+        return try {
+            val dbf = DocumentBuilderFactory.newInstance().apply {
+                isNamespaceAware = true
+                setFeature("http://apache.org/xml/features/disallow-doctype-decl", true)
+            }
+            val doc = dbf.newDocumentBuilder().parse(InputSource(StringReader(xml)))
+            val root = doc.documentElement
+            val vw = attr(root, "viewportWidth")?.toFloatOrNull() ?: 24f
+            val vh = attr(root, "viewportHeight")?.toFloatOrNull() ?: 24f
+            val nodes = doc.getElementsByTagName("path")
+            val paths = mutableListOf<VectorPathSpec>()
+            for (i in 0 until nodes.length) {
+                val el = nodes.item(i) as? Element ?: continue
+                val data = attr(el, "pathData") ?: continue
+                paths.add(
+                    VectorPathSpec(
+                        pathData = data,
+                        fillColorHex = attr(el, "fillColor"),
+                        strokeColorHex = attr(el, "strokeColor"),
+                        strokeWidth = attr(el, "strokeWidth")?.toFloatOrNull() ?: 0f
+                    )
+                )
+            }
+            VectorPreviewData(viewportWidth = vw, viewportHeight = vh, paths = paths)
+        } catch (_: Exception) {
+            null
+        }
+    }
+
+    fun parseShapePreview(xml: String): ShapePreviewData? {
+        if (!xml.contains("<shape") && !xml.contains("<layer-list") && !xml.contains("<solid") && !xml.contains("<gradient")) return null
+        val solid = Regex("""<solid[^>]*android:color="([^"]+)"""").find(xml)?.groupValues?.get(1)
+        val start = Regex("""<gradient[^>]*android:startColor="([^"]+)"""").find(xml)?.groupValues?.get(1)
+        val end = Regex("""<gradient[^>]*android:endColor="([^"]+)"""").find(xml)?.groupValues?.get(1)
+        val strokeColor = Regex("""<stroke[^>]*android:color="([^"]+)"""").find(xml)?.groupValues?.get(1)
+        val strokeWidth = Regex("""<stroke[^>]*android:width="([0-9.]+)dp"""").find(xml)?.groupValues?.get(1)?.toFloatOrNull() ?: 0f
+        val radius = Regex("""<corners[^>]*android:radius="([0-9.]+)dp"""").find(xml)?.groupValues?.get(1)?.toFloatOrNull() ?: 12f
+        val isOval = Regex("""android:shape="oval"""").containsMatchIn(xml)
+        return ShapePreviewData(solid, start, end, strokeColor, strokeWidth, radius, isOval)
+    }
+
+    fun parseAnimationPreview(xml: String): AnimationPreviewData {
+        val duration = Regex("""android:duration="([0-9]+)"""").find(xml)?.groupValues?.get(1)?.toIntOrNull() ?: 600
+        val repeatInf = xml.contains("infinite") || xml.contains("repeatCount=\"-1\"")
+        return when {
+            xml.contains("<rotate") -> {
+                val from = Regex("""android:fromDegrees="([-0-9.]+)"""").find(xml)?.groupValues?.get(1)?.toFloatOrNull() ?: 0f
+                val to = Regex("""android:toDegrees="([-0-9.]+)"""").find(xml)?.groupValues?.get(1)?.toFloatOrNull() ?: 360f
+                AnimationPreviewData("rotate", duration, from, to, true, "Rotate ${from.toInt()}° → ${to.toInt()}° (${duration}ms)")
+            }
+            xml.contains("<scale") -> {
+                val from = Regex("""android:fromXScale="([0-9.]+)"""").find(xml)?.groupValues?.get(1)?.toFloatOrNull() ?: 0.7f
+                val to = Regex("""android:toXScale="([0-9.]+)"""").find(xml)?.groupValues?.get(1)?.toFloatOrNull() ?: 1.15f
+                AnimationPreviewData("scale", duration, from, to, true, "Scale ${from}x → ${to}x (${duration}ms)")
+            }
+            xml.contains("<alpha") -> {
+                val from = Regex("""android:fromAlpha="([0-9.]+)"""").find(xml)?.groupValues?.get(1)?.toFloatOrNull() ?: 0.2f
+                val to = Regex("""android:toAlpha="([0-9.]+)"""").find(xml)?.groupValues?.get(1)?.toFloatOrNull() ?: 1.0f
+                AnimationPreviewData("alpha", duration, from, to, true, "Fade alpha $from → $to (${duration}ms)")
+            }
+            xml.contains("<translate") -> {
+                AnimationPreviewData("translate", duration, -24f, 24f, true, "Translate gerak (${duration}ms)")
+            }
+            xml.contains("<animated-vector") -> {
+                AnimationPreviewData("animated-vector", duration, 0.85f, 1.1f, true, "Animated Vector Drawable (${duration}ms)")
+            }
+            else -> AnimationPreviewData("set", duration, 0.6f, 1.0f, repeatInf, "Animasi XML (${duration}ms)")
+        }
+    }
+
+    private fun attr(el: Element, localName: String): String? {
+        el.getAttributeNS("http://schemas.android.com/apk/res/android", localName).takeIf { it.isNotBlank() }?.let { return it }
+        return el.getAttribute("android:$localName").takeIf { it.isNotBlank() }
+    }
+
     fun findResourceReferences(assetPath: String, textContents: Map<String, String>): List<String> {
         val baseName = assetPath.substringAfterLast('/').substringBeforeLast('.')
         if (baseName.isBlank()) return emptyList()
@@ -75,9 +232,10 @@ object AssetEngine {
             bytes[8] == 'W'.code.toByte() && bytes[9] == 'E'.code.toByte() &&
             bytes[10] == 'B'.code.toByte() && bytes[11] == 'P'.code.toByte()
         ) return "WEBP"
-        val head = String(bytes.copyOf(minOf(bytes.size, 128)), Charsets.UTF_8)
+        val head = String(bytes.copyOf(minOf(bytes.size, 200)), Charsets.UTF_8)
         if (head.contains("<svg", ignoreCase = true)) return "SVG"
-        if (head.contains("<vector", ignoreCase = true) || head.contains("<adaptive-icon", ignoreCase = true)) return "XML Drawable"
+        if (head.contains("<animated-vector", ignoreCase = true)) return "ANIM VECTOR"
+        if (head.contains("<vector", ignoreCase = true) || head.contains("<adaptive-icon", ignoreCase = true)) return "VECTOR XML"
         return fallbackExt.uppercase().ifBlank { "BIN" }
     }
 

@@ -48,6 +48,22 @@ import androidx.compose.ui.text.font.FontWeight
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.material.icons.rounded.Add
+import androidx.compose.material.icons.rounded.Close
+import androidx.compose.material.icons.rounded.Visibility
+import androidx.compose.material3.Checkbox
+import androidx.compose.material3.CheckboxDefaults
+import app.riynkk.repostudio.data.AssetItem
+import app.riynkk.repostudio.data.AssetKind
+import app.riynkk.repostudio.data.BulkReplacePlan
+import app.riynkk.repostudio.data.CategorySummary
+import app.riynkk.repostudio.data.MultiRebrandPlan
+import app.riynkk.repostudio.data.ProjectCategoryId
+import app.riynkk.repostudio.data.ProjectInsightsEngine
+import app.riynkk.repostudio.data.RebrandMapping
+import app.riynkk.repostudio.data.RebrandMappingType
+import app.riynkk.repostudio.ui.components.AssetMiniThumbnail
+import app.riynkk.repostudio.ui.components.AssetPreviewDialog
 import app.riynkk.repostudio.data.AppIdentityInfo
 import app.riynkk.repostudio.data.AssetEngine
 import app.riynkk.repostudio.data.LanguageEngine
@@ -64,6 +80,9 @@ fun StudiosScreen(
     onSelectTab: (StudioTab) -> Unit,
     onPreviewRebrand: (AppIdentityInfo, String) -> Unit,
     onApplyRebrand: () -> Unit,
+    onApplyMultiRebrand: (MultiRebrandPlan) -> Unit,
+    onApplyBulkReplace: (BulkReplacePlan) -> Unit,
+    onOpenFileInEditor: (String) -> Unit,
     onRollbackRebrand: () -> Unit,
     onReplaceAsset: (String) -> Unit,
     onDeleteAsset: (String) -> Unit,
@@ -101,16 +120,23 @@ fun StudiosScreen(
         }
 
         when (state.activeStudioTab) {
+            StudioTab.CATEGORIES -> CategoriesTab(
+                state = state,
+                onOpenFile = onOpenFileInEditor,
+                onJumpToTab = onSelectTab
+            )
             StudioTab.IDENTITY -> IdentityAndRebrandTab(
                 state = state,
                 onPreview = onPreviewRebrand,
                 onApply = onApplyRebrand,
+                onApplyMultiRebrand = onApplyMultiRebrand,
                 onRollback = onRollbackRebrand
             )
             StudioTab.ASSETS -> AssetsTab(
                 state = state,
                 onReplace = onReplaceAsset,
-                onDelete = onDeleteAsset
+                onDelete = onDeleteAsset,
+                onOpenInEditor = onOpenFileInEditor
             )
             StudioTab.APPEARANCE -> AppearanceTab(
                 state = state,
@@ -121,6 +147,10 @@ fun StudiosScreen(
                 onSelectLocale = onSelectLocale,
                 onAddLocale = onAddLocale,
                 onSaveString = onSaveStringEntry
+            )
+            StudioTab.URLS -> UrlsAndBulkTextTab(
+                state = state,
+                onApplyBulkReplace = onApplyBulkReplace
             )
         }
     }
@@ -142,6 +172,7 @@ private fun IdentityAndRebrandTab(
     state: StudioUiState,
     onPreview: (AppIdentityInfo, String) -> Unit,
     onApply: () -> Unit,
+    onApplyMultiRebrand: (MultiRebrandPlan) -> Unit,
     onRollback: () -> Unit
 ) {
     var appName by remember(state.identityInfo.appName) { mutableStateOf(state.identityInfo.appName) }
@@ -233,6 +264,13 @@ private fun IdentityAndRebrandTab(
             }
         }
 
+        item {
+            MultiMappingRebrandCard(
+                state = state,
+                onApplyMultiRebrand = onApplyMultiRebrand
+            )
+        }
+
         if (state.canRollbackRebrand) {
             item {
                 Row(
@@ -259,13 +297,29 @@ private fun IdentityAndRebrandTab(
 private fun AssetsTab(
     state: StudioUiState,
     onReplace: (String) -> Unit,
-    onDelete: (String) -> Unit
+    onDelete: (String) -> Unit,
+    onOpenInEditor: (String) -> Unit
 ) {
     var query by remember { mutableStateOf("") }
-    val allAssets = remember(state.files, state.binaryEntries) {
-        AssetEngine.listAssets(state.files, state.binaryEntries)
+    var filterMode by remember { mutableStateOf("Semua") }
+    var previewAsset by remember { mutableStateOf<AssetItem?>(null) }
+
+    val allAssets = remember(state.files, state.binaryEntries, state.buffers) {
+        AssetEngine.listAssets(state.files, state.binaryEntries, state.buffers)
     }
-    val filtered = if (query.isBlank()) allAssets else allAssets.filter { it.path.contains(query, ignoreCase = true) }
+    val filtered = remember(allAssets, query, filterMode) {
+        allAssets.filter { asset ->
+            val matchQuery = query.isBlank() || asset.path.contains(query, ignoreCase = true)
+            val matchFilter = when (filterMode) {
+                "Gambar" -> asset.kind in setOf(AssetKind.PNG, AssetKind.JPEG, AssetKind.WEBP, AssetKind.SVG)
+                "GIF" -> asset.kind == AssetKind.GIF
+                "Vector/XML" -> asset.kind in setOf(AssetKind.VECTOR_XML, AssetKind.SHAPE_XML, AssetKind.XML_DRAWABLE)
+                "Animasi/Splash" -> asset.kind in setOf(AssetKind.ANIMATION_XML, AssetKind.SPLASH_XML, AssetKind.LOTTIE_JSON)
+                else -> true
+            }
+            matchQuery && matchFilter
+        }
+    }
 
     LazyColumn(
         modifier = Modifier.fillMaxSize(),
@@ -276,21 +330,40 @@ private fun AssetsTab(
             OutlinedTextField(
                 value = query,
                 onValueChange = { query = it },
-                placeholder = { Text("Cari aset PNG, WebP, SVG, drawable...", fontSize = 12.sp) },
+                placeholder = { Text("Cari PNG, JPG, WebP, GIF, Vector, Splash, Lottie...", fontSize = 12.sp) },
                 singleLine = true,
                 colors = studioFieldColors(),
                 shape = RoundedCornerShape(14.dp),
                 modifier = Modifier.fillMaxWidth()
             )
+            Spacer(Modifier.height(8.dp))
+            Row(
+                modifier = Modifier.horizontalScroll(rememberScrollState()),
+                horizontalArrangement = Arrangement.spacedBy(6.dp)
+            ) {
+                listOf("Semua", "Gambar", "GIF", "Vector/XML", "Animasi/Splash").forEach { mode ->
+                    val active = filterMode == mode
+                    Box(
+                        modifier = Modifier
+                            .clip(RoundedCornerShape(999.dp))
+                            .background(if (active) StudioColors.Cyan else StudioColors.Surface)
+                            .border(1.dp, if (active) StudioColors.Cyan else StudioColors.Border, RoundedCornerShape(999.dp))
+                            .clickable { filterMode = mode }
+                            .padding(horizontal = 12.dp, vertical = 6.dp)
+                    ) {
+                        Text(mode, fontSize = 10.sp, fontWeight = FontWeight.Bold, color = if (active) StudioColors.DarkOnAccent else StudioColors.TextMuted)
+                    }
+                }
+            }
             Spacer(Modifier.height(4.dp))
-            Text("${filtered.size} aset terdeteksi", fontSize = 11.sp, color = StudioColors.TextMuted)
+            Text("${filtered.size} aset terdeteksi · Ketuk untuk pratinjau", fontSize = 11.sp, color = StudioColors.TextMuted)
         }
 
         if (filtered.isEmpty()) {
             item {
                 GlassCard {
                     Text(
-                        "Belum ada aset gambar/drawable ditemukan. Buka repository Android atau ZIP proyek terlebih dahulu.",
+                        "Belum ada aset gambar/drawable/animasi ditemukan pada filter ini.",
                         fontSize = 12.sp,
                         color = StudioColors.TextMuted
                     )
@@ -305,24 +378,24 @@ private fun AssetsTab(
                     .clip(RoundedCornerShape(14.dp))
                     .background(StudioColors.Surface)
                     .border(1.dp, StudioColors.Border, RoundedCornerShape(14.dp))
+                    .clickable { previewAsset = asset }
                     .padding(horizontal = 12.dp, vertical = 10.dp),
                 verticalAlignment = Alignment.CenterVertically
             ) {
-                Box(
-                    modifier = Modifier
-                        .size(36.dp)
-                        .clip(RoundedCornerShape(10.dp))
-                        .background(Color(0x2238BDF8)),
-                    contentAlignment = Alignment.Center
-                ) {
-                    Icon(Icons.Rounded.Image, null, tint = StudioColors.Cyan, modifier = Modifier.size(18.dp))
-                }
+                AssetMiniThumbnail(
+                    asset = asset,
+                    binaryBytes = state.binaryEntries[asset.path],
+                    textContent = state.buffers[asset.path]
+                )
                 Spacer(Modifier.width(10.dp))
                 Column(modifier = Modifier.weight(1f)) {
                     Text(asset.name, fontSize = 12.sp, fontWeight = FontWeight.Bold, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     val dim = if (asset.widthPx != null && asset.heightPx != null) " · ${asset.widthPx}×${asset.heightPx}" else ""
-                    Text("${asset.format} · ${asset.sizeBytes} B$dim", fontSize = 10.sp, color = StudioColors.TextMuted, fontFamily = FontFamily.Monospace)
+                    Text("${asset.format} · ${asset.sizeBytes} B$dim", fontSize = 10.sp, color = StudioColors.Cyan, fontFamily = FontFamily.Monospace)
                     Text(asset.path, fontSize = 9.sp, color = StudioColors.TextDim, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+                IconButton(onClick = { previewAsset = asset }, modifier = Modifier.size(32.dp)) {
+                    Icon(Icons.Rounded.Visibility, "Pratinjau aset", tint = StudioColors.Mint, modifier = Modifier.size(16.dp))
                 }
                 IconButton(onClick = { onReplace(asset.path) }, modifier = Modifier.size(32.dp)) {
                     Icon(Icons.Rounded.SwapHoriz, "Ganti aset", tint = StudioColors.Cyan, modifier = Modifier.size(16.dp))
@@ -332,6 +405,30 @@ private fun AssetsTab(
                 }
             }
         }
+    }
+
+    previewAsset?.let { asset ->
+        val textContent = state.buffers[asset.path]
+        val refs = remember(asset.path, state.buffers) {
+            AssetEngine.findResourceReferences(asset.path, state.buffers)
+        }
+        AssetPreviewDialog(
+            asset = asset,
+            binaryBytes = state.binaryEntries[asset.path],
+            textContent = textContent,
+            references = refs,
+            onDismiss = { previewAsset = null },
+            onReplace = {
+                previewAsset = null
+                onReplace(asset.path)
+            },
+            onOpenInEditor = if (textContent != null) {
+                {
+                    previewAsset = null
+                    onOpenInEditor(asset.path)
+                }
+            } else null
+        )
     }
 }
 
@@ -551,6 +648,376 @@ private fun LanguageTab(
                         Text(translated ?: "(belum diterjemahkan: ${entry.value})", fontSize = 11.sp, color = if (translated == null) StudioColors.Amber else StudioColors.TextMuted, maxLines = 1, overflow = TextOverflow.Ellipsis)
                     }
                 }
+            }
+        }
+    }
+}
+
+
+@Composable
+private fun CategoriesTab(
+    state: StudioUiState,
+    onOpenFile: (String) -> Unit,
+    onJumpToTab: (StudioTab) -> Unit
+) {
+    val categories = remember(state.files, state.buffers) {
+        ProjectInsightsEngine.categorizeFiles(state.files, state.buffers)
+    }
+    var selectedCat by remember { mutableStateOf<CategorySummary?>(null) }
+
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 104.dp),
+        verticalArrangement = Arrangement.spacedBy(8.dp)
+    ) {
+        item {
+            Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                Text("Apa yang ingin diubah?", fontSize = 16.sp, fontWeight = FontWeight.ExtraBold, color = StudioColors.TextPrimary)
+                Text("${state.files.count { !it.isFolderPlaceholder }} file", fontSize = 11.sp, color = StudioColors.Cyan, fontFamily = FontFamily.Monospace)
+            }
+        }
+
+        if (selectedCat != null) {
+            val cat = selectedCat!!
+            item {
+                GlassCard {
+                    Row(modifier = Modifier.fillMaxWidth(), verticalAlignment = Alignment.CenterVertically) {
+                        Column(modifier = Modifier.weight(1f)) {
+                            Text(cat.id.title, fontSize = 14.sp, fontWeight = FontWeight.Bold, color = StudioColors.TextPrimary)
+                            Text("${cat.count} file cocok", fontSize = 11.sp, color = StudioColors.Cyan)
+                        }
+                        IconButton(onClick = { selectedCat = null }) {
+                            Icon(Icons.Rounded.Close, "Tutup kategori", tint = StudioColors.TextMuted)
+                        }
+                    }
+                    Spacer(Modifier.height(6.dp))
+                    cat.paths.take(40).forEach { p ->
+                        Text(
+                            text = "• $p",
+                            fontSize = 10.sp,
+                            fontFamily = FontFamily.Monospace,
+                            color = StudioColors.TextPrimary,
+                            maxLines = 1,
+                            overflow = TextOverflow.Ellipsis,
+                            modifier = Modifier
+                                .fillMaxWidth()
+                                .clickable { onOpenFile(p) }
+                                .padding(vertical = 5.dp)
+                        )
+                    }
+                }
+            }
+        }
+
+        items(categories, key = { it.id.name }) { cat ->
+            Row(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(14.dp))
+                    .background(StudioColors.Surface)
+                    .border(1.dp, StudioColors.Border, RoundedCornerShape(14.dp))
+                    .clickable {
+                        when (cat.id) {
+                            ProjectCategoryId.IDENTITY -> onJumpToTab(StudioTab.IDENTITY)
+                            ProjectCategoryId.THEME -> onJumpToTab(StudioTab.APPEARANCE)
+                            ProjectCategoryId.LANGUAGE -> onJumpToTab(StudioTab.LANGUAGE)
+                            ProjectCategoryId.URLS -> onJumpToTab(StudioTab.URLS)
+                            ProjectCategoryId.ICONS, ProjectCategoryId.SPLASH, ProjectCategoryId.ANIMATION, ProjectCategoryId.MEDIA -> onJumpToTab(StudioTab.ASSETS)
+                            else -> selectedCat = cat
+                        }
+                    }
+                    .padding(horizontal = 14.dp, vertical = 12.dp),
+                verticalAlignment = Alignment.CenterVertically
+            ) {
+                Column(modifier = Modifier.weight(1f)) {
+                    Text(cat.id.title, fontSize = 13.sp, fontWeight = FontWeight.Bold, color = StudioColors.TextPrimary)
+                    Text(cat.id.subtitle, fontSize = 10.sp, color = StudioColors.TextMuted)
+                }
+                Text(
+                    "${cat.count}",
+                    fontSize = 12.sp,
+                    fontWeight = FontWeight.ExtraBold,
+                    fontFamily = FontFamily.Monospace,
+                    color = if (cat.count > 0) StudioColors.Cyan else StudioColors.TextDim
+                )
+            }
+        }
+    }
+}
+
+@Composable
+private fun MultiMappingRebrandCard(
+    state: StudioUiState,
+    onApplyMultiRebrand: (MultiRebrandPlan) -> Unit
+) {
+    var nextId by remember { mutableStateOf(2) }
+    var mappings by remember { mutableStateOf(listOf(RebrandMapping(id = 1, type = RebrandMappingType.PACKAGE))) }
+    var replaceText by remember { mutableStateOf(true) }
+    var renamePaths by remember { mutableStateOf(true) }
+    var previewPlan by remember { mutableStateOf<MultiRebrandPlan?>(null) }
+
+    GlassCard {
+        Text("Rebranding Proyek (Multi-Pemetaan)", fontSize = 14.sp, fontWeight = FontWeight.ExtraBold, color = StudioColors.TextPrimary)
+        Text(
+            "Tambahkan satu atau beberapa pemetaan lama → baru. Mendukung Package/namespace dan Nama/identifier.",
+            fontSize = 11.sp,
+            color = StudioColors.TextMuted
+        )
+        Spacer(Modifier.height(10.dp))
+
+        mappings.forEachIndexed { index, item ->
+            Column(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(StudioColors.SurfaceElevated)
+                    .border(1.dp, StudioColors.Border, RoundedCornerShape(12.dp))
+                    .padding(10.dp)
+            ) {
+                Row(modifier = Modifier.fillMaxWidth(), horizontalArrangement = Arrangement.SpaceBetween, verticalAlignment = Alignment.CenterVertically) {
+                    Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                        RebrandMappingType.entries.forEach { t ->
+                            val active = item.type == t
+                            Box(
+                                modifier = Modifier
+                                    .clip(RoundedCornerShape(8.dp))
+                                    .background(if (active) StudioColors.Cyan else StudioColors.Surface)
+                                    .clickable {
+                                        mappings = mappings.toMutableList().also { it[index] = item.copy(type = t) }
+                                        previewPlan = null
+                                    }
+                                    .padding(horizontal = 8.dp, vertical = 4.dp)
+                            ) {
+                                Text(t.label, fontSize = 9.sp, fontWeight = FontWeight.Bold, color = if (active) StudioColors.DarkOnAccent else StudioColors.TextMuted)
+                            }
+                        }
+                    }
+                    if (mappings.size > 1) {
+                        IconButton(onClick = {
+                            mappings = mappings.filterNot { it.id == item.id }
+                            previewPlan = null
+                        }, modifier = Modifier.size(24.dp)) {
+                            Icon(Icons.Rounded.Close, "Hapus pemetaan", tint = StudioColors.Rose, modifier = Modifier.size(14.dp))
+                        }
+                    }
+                }
+                Spacer(Modifier.height(6.dp))
+                Row(horizontalArrangement = Arrangement.spacedBy(6.dp)) {
+                    OutlinedTextField(
+                        value = item.oldValue,
+                        onValueChange = { v ->
+                            mappings = mappings.toMutableList().also { it[index] = item.copy(oldValue = v) }
+                            previewPlan = null
+                        },
+                        label = { Text("Nilai lama", fontSize = 10.sp) },
+                        singleLine = true,
+                        colors = studioFieldColors(),
+                        modifier = Modifier.weight(1f)
+                    )
+                    OutlinedTextField(
+                        value = item.newValue,
+                        onValueChange = { v ->
+                            mappings = mappings.toMutableList().also { it[index] = item.copy(newValue = v) }
+                            previewPlan = null
+                        },
+                        label = { Text("Nilai baru", fontSize = 10.sp) },
+                        singleLine = true,
+                        colors = studioFieldColors(),
+                        modifier = Modifier.weight(1f)
+                    )
+                }
+            }
+            Spacer(Modifier.height(8.dp))
+        }
+
+        Row(
+            modifier = Modifier
+                .clip(RoundedCornerShape(10.dp))
+                .background(StudioColors.SurfaceElevated)
+                .border(1.dp, StudioColors.Border, RoundedCornerShape(10.dp))
+                .clickable {
+                    mappings = mappings + RebrandMapping(id = nextId++, type = RebrandMappingType.IDENTIFIER)
+                }
+                .padding(horizontal = 12.dp, vertical = 8.dp),
+            verticalAlignment = Alignment.CenterVertically
+        ) {
+            Icon(Icons.Rounded.Add, null, tint = StudioColors.Cyan, modifier = Modifier.size(16.dp))
+            Spacer(Modifier.width(4.dp))
+            Text("Tambah pemetaan", fontSize = 11.sp, fontWeight = FontWeight.Bold, color = StudioColors.Cyan)
+        }
+
+        Spacer(Modifier.height(6.dp))
+        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.clickable { replaceText = !replaceText; previewPlan = null }) {
+            Checkbox(checked = replaceText, onCheckedChange = { replaceText = it; previewPlan = null }, colors = CheckboxDefaults.colors(checkedColor = StudioColors.Cyan))
+            Text("Ganti isi file teks yang cocok", fontSize = 11.sp, color = StudioColors.TextPrimary)
+        }
+        Row(verticalAlignment = Alignment.CenterVertically, modifier = Modifier.clickable { renamePaths = !renamePaths; previewPlan = null }) {
+            Checkbox(checked = renamePaths, onCheckedChange = { renamePaths = it; previewPlan = null }, colors = CheckboxDefaults.colors(checkedColor = StudioColors.Cyan))
+            Text("Ganti nama file dan direktori yang cocok", fontSize = 11.sp, color = StudioColors.TextPrimary)
+        }
+
+        Spacer(Modifier.height(6.dp))
+        GradientActionButton(
+            text = "Analisis dan pratinjau",
+            icon = Icons.Rounded.Visibility,
+            modifier = Modifier.fillMaxWidth(),
+            onClick = {
+                previewPlan = ProjectInsightsEngine.buildMultiRebrandPlan(
+                    allPaths = state.files.map { it.path },
+                    textContents = state.buffers,
+                    mappings = mappings,
+                    replaceTextContent = replaceText,
+                    renamePaths = renamePaths
+                )
+            }
+        )
+
+        previewPlan?.let { plan ->
+            Spacer(Modifier.height(8.dp))
+            if (plan.error != null) {
+                Text(plan.error, fontSize = 11.sp, color = StudioColors.Rose)
+            } else {
+                Text(
+                    "Pratinjau: ${plan.textChanges.size} file teks berubah, ${plan.renames.size} path di-rename.",
+                    fontSize = 11.sp,
+                    fontWeight = FontWeight.Bold,
+                    color = StudioColors.Mint
+                )
+                plan.renames.take(5).forEach { r ->
+                    Text("R ${r.oldPath} → ${r.newPath}", fontSize = 9.sp, fontFamily = FontFamily.Monospace, color = StudioColors.Amber, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                }
+                plan.warnings.forEach { w ->
+                    Text("⚠ $w", fontSize = 9.sp, color = StudioColors.Amber)
+                }
+                if (plan.textChanges.isNotEmpty() || plan.renames.isNotEmpty()) {
+                    Spacer(Modifier.height(8.dp))
+                    GradientActionButton(
+                        text = "Masukkan rebranding ke antrean",
+                        icon = Icons.Rounded.SwapHoriz,
+                        modifier = Modifier.fillMaxWidth(),
+                        onClick = {
+                            onApplyMultiRebrand(plan)
+                            previewPlan = null
+                        }
+                    )
+                }
+            }
+        }
+    }
+}
+
+@Composable
+private fun UrlsAndBulkTextTab(
+    state: StudioUiState,
+    onApplyBulkReplace: (BulkReplacePlan) -> Unit
+) {
+    val detectedUrls = remember(state.buffers) { ProjectInsightsEngine.extractAllUrls(state.buffers) }
+    var findQuery by remember { mutableStateOf("") }
+    var replacement by remember { mutableStateOf("") }
+    var caseSensitive by remember { mutableStateOf(true) }
+    var previewPlan by remember { mutableStateOf<BulkReplacePlan?>(null) }
+
+    LazyColumn(
+        modifier = Modifier.fillMaxSize(),
+        contentPadding = PaddingValues(start = 16.dp, end = 16.dp, top = 8.dp, bottom = 104.dp),
+        verticalArrangement = Arrangement.spacedBy(10.dp)
+    ) {
+        item {
+            GlassCard {
+                Text("Ganti URL / Teks Massal", fontSize = 15.sp, fontWeight = FontWeight.ExtraBold, color = StudioColors.TextPrimary)
+                Text(
+                    "Pilih URL hasil pemindaian atau ketik teks manual. Kosongkan kolom pengganti untuk menghapus.",
+                    fontSize = 11.sp,
+                    color = StudioColors.TextMuted
+                )
+                Spacer(Modifier.height(10.dp))
+                OutlinedTextField(
+                    value = findQuery,
+                    onValueChange = { findQuery = it; previewPlan = null },
+                    label = { Text("URL / teks yang ditemukan", fontSize = 11.sp) },
+                    colors = studioFieldColors(),
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Spacer(Modifier.height(8.dp))
+                OutlinedTextField(
+                    value = replacement,
+                    onValueChange = { replacement = it; previewPlan = null },
+                    label = { Text("Ganti menjadi (kosongkan untuk hapus)", fontSize = 11.sp) },
+                    colors = studioFieldColors(),
+                    shape = RoundedCornerShape(12.dp),
+                    modifier = Modifier.fillMaxWidth()
+                )
+                Row(
+                    verticalAlignment = Alignment.CenterVertically,
+                    modifier = Modifier.clickable { caseSensitive = !caseSensitive; previewPlan = null }
+                ) {
+                    Checkbox(
+                        checked = caseSensitive,
+                        onCheckedChange = { caseSensitive = it; previewPlan = null },
+                        colors = CheckboxDefaults.colors(checkedColor = StudioColors.Cyan)
+                    )
+                    Text("Peka huruf besar/kecil", fontSize = 11.sp, color = StudioColors.TextPrimary)
+                }
+                Spacer(Modifier.height(6.dp))
+                GradientActionButton(
+                    text = "Cari dan pratinjau",
+                    icon = Icons.Rounded.Visibility,
+                    modifier = Modifier.fillMaxWidth(),
+                    onClick = {
+                        previewPlan = ProjectInsightsEngine.buildBulkReplacePlan(
+                            textContents = state.buffers,
+                            query = findQuery,
+                            replacement = replacement,
+                            caseSensitive = caseSensitive
+                        )
+                    }
+                )
+                previewPlan?.let { plan ->
+                    Spacer(Modifier.height(8.dp))
+                    Text(
+                        "${plan.totalOccurrences} kecocokan di ${plan.matches.size} file.",
+                        fontSize = 11.sp,
+                        fontWeight = FontWeight.Bold,
+                        color = if (plan.totalOccurrences > 0) StudioColors.Mint else StudioColors.Amber
+                    )
+                    plan.matches.take(8).forEach { m ->
+                        Text("• ${m.path} (${m.matchCount}×)", fontSize = 10.sp, fontFamily = FontFamily.Monospace, color = StudioColors.TextPrimary, maxLines = 1, overflow = TextOverflow.Ellipsis)
+                    }
+                    if (plan.matches.isNotEmpty()) {
+                        Spacer(Modifier.height(8.dp))
+                        GradientActionButton(
+                            text = "Tambahkan ke antrean GitHub",
+                            icon = Icons.Rounded.SwapHoriz,
+                            modifier = Modifier.fillMaxWidth(),
+                            onClick = {
+                                onApplyBulkReplace(plan)
+                                previewPlan = null
+                            }
+                        )
+                    }
+                }
+            }
+        }
+
+        item {
+            Text("URL Terdeteksi (${detectedUrls.size})", fontSize = 13.sp, fontWeight = FontWeight.Bold, color = StudioColors.TextPrimary)
+        }
+
+        items(detectedUrls.take(40), key = { it }) { url ->
+            Box(
+                modifier = Modifier
+                    .fillMaxWidth()
+                    .clip(RoundedCornerShape(12.dp))
+                    .background(StudioColors.Surface)
+                    .border(1.dp, StudioColors.Border, RoundedCornerShape(12.dp))
+                    .clickable {
+                        findQuery = url
+                        previewPlan = null
+                    }
+                    .padding(horizontal = 12.dp, vertical = 10.dp)
+            ) {
+                Text(url, fontSize = 10.sp, fontFamily = FontFamily.Monospace, color = StudioColors.Cyan, maxLines = 2, overflow = TextOverflow.Ellipsis)
             }
         }
     }
